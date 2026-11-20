@@ -210,5 +210,24 @@
     return lines.join('\r\n');
   }
 
-  return { parseCSV, importTrades, exportTrades, normalizeDate, normalizeDirection };
+  /** Dollar value of one full point for common CME/COMEX/NYMEX contracts. */
+  const FUTURES_POINT_VALUE = {
+    NQ: 20, MNQ: 2, ES: 50, MES: 5, YM: 5, MYM: 0.5, RTY: 50, M2K: 5,
+    CL: 1000, MCL: 100, QM: 500, NG: 10000, GC: 100, MGC: 10, SI: 5000, SIL: 1000, HG: 25000,
+    ZB: 1000, ZN: 1000, ZF: 1000, ZT: 2000, '6E': 125000, '6J': 12500000, '6B': 62500, BTC: 5, MBT: 0.1, ETH: 50, MET: 0.1,
+  };
+  const MONTH_CODES = 'FGHJKMNQUVXZ';
+
+  /** 'NQZ5', '/NQZ25', 'MNQ DEC25', 'ES 03-26' -> 'NQ' / 'MNQ' / 'ES'; null when not a known future. */
+  function futuresRoot(symbol) {
+    const s = String(symbol || '').toUpperCase().replace(/^\//, '').trim();
+    if (FUTURES_POINT_VALUE[s]) return s;
+    const first = s.split(/[\s.:]/)[0];
+    if (FUTURES_POINT_VALUE[first]) return first;
+    const m = first.match(/^([A-Z0-9]{1,4}?)([FGHJKMNQUVXZ])(\d{1,2})$/);
+    if (m && FUTURES_POINT_VALUE[m[1]] && MONTH_CODES.includes(m[2])) return m[1];
+    return null;
+  }
+
+  return { parseCSV, importTrades, exportTrades, normalizeDate, normalizeDirection, FUTURES_POINT_VALUE, futuresRoot };
 });

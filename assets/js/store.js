@@ -12,6 +12,9 @@
     dayNotes: 'zenith_daynotes_v1',
     theme: 'zenith_theme',
     strategiesLegacy: 'zenith_strategies',
+    plans: 'zenith_plans_v1',
+    reviews: 'zenith_reviews_v1',
+    prefs: 'zenith_prefs_v1',
   };
 
   const DEFAULT_STRATEGIES = ['VWAP Reversal', 'Key Level Breakout', 'ORB (Opening Range)', 'ABCD Pattern', 'Flag Pullback'];
@@ -29,6 +32,7 @@
     strategies: DEFAULT_STRATEGIES,
     mistakeTags: DEFAULT_MISTAKES,
     seeded: false,
+    rules: ['Only A+ setups from my playbook', 'Stop placed before entry', 'No trades in the first 5 minutes', 'Walk away after 2 losses in a row'],
   };
 
   function safeGet(key) {
@@ -74,12 +78,12 @@
     const trades = [];
     const day = new Date(today.getFullYear(), today.getMonth(), today.getDate());
     let id = 1;
-    for (let back = 42; back >= 1; back--) {
+    for (let back = 42; back >= 0; back--) {
       const d = new Date(day);
       d.setDate(day.getDate() - back);
       if (d.getDay() === 0 || d.getDay() === 6) continue;
-      if (rand() < 0.2) continue; // some days off
-      const n = 1 + Math.floor(rand() * 3);
+      if (back > 0 && rand() < 0.2) continue; // some days off
+      const n = back === 0 ? 2 : 1 + Math.floor(rand() * 3);
       for (let k = 0; k < n; k++) {
         const inst = pick(DEMO_TICKERS);
         const hour = rand() < 0.6 ? 9 + Math.floor(rand() * 2) : 11 + Math.floor(rand() * 5);
@@ -167,6 +171,15 @@
       return safeSet(KEYS.dayNotes, JSON.stringify(notes));
     },
 
+    /** Generic JSON blobs for newer features (plans, weekly reviews, per-symbol prefs). */
+    load(name, fallback) {
+      return readJSON(KEYS[name], fallback);
+    },
+
+    save(name, value) {
+      return safeSet(KEYS[name], JSON.stringify(value));
+    },
+
     getTheme() {
       return safeGet(KEYS.theme) || 'dark';
     },
@@ -177,18 +190,18 @@
 
     generateDemoTrades,
 
-    backup(trades, settings, dayNotes) {
-      return JSON.stringify({ app: 'zenith-journal', version: 1, exportedAt: new Date().toISOString(), trades, settings, dayNotes }, null, 2);
+    backup(trades, settings, dayNotes, extra = {}) {
+      return JSON.stringify({ app: 'zenith-journal', version: 2, exportedAt: new Date().toISOString(), trades, settings, dayNotes, ...extra }, null, 2);
     },
 
     parseBackup(text) {
       const data = JSON.parse(text);
       if (!data || !Array.isArray(data.trades)) throw new Error('Not a Zenith Journal backup file.');
-      return { trades: data.trades, settings: data.settings || {}, dayNotes: data.dayNotes || {} };
+      return { trades: data.trades, settings: data.settings || {}, dayNotes: data.dayNotes || {}, plans: data.plans || {}, reviews: data.reviews || {}, prefs: data.prefs || {} };
     },
 
     clearAll() {
-      [KEYS.trades, KEYS.settings, KEYS.dayNotes, KEYS.strategiesLegacy].forEach((k) => {
+      [KEYS.trades, KEYS.settings, KEYS.dayNotes, KEYS.strategiesLegacy, KEYS.plans, KEYS.reviews, KEYS.prefs].forEach((k) => {
         try { localStorage.removeItem(k); } catch (e) { /* ignore */ }
       });
     },
