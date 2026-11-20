@@ -1,5 +1,5 @@
 /*
- * Zenith Journal (redesign) — UI controller.
+ * Zenith Journal — UI controller for the main page (index.html).
  * Uses the shared, tested data layer: assets/js/metrics.js, csv.js, store.js.
  * Same storage keys as the original site, so existing journals carry over.
  */
@@ -883,6 +883,7 @@
           <button class="btn danger" type="button" data-act="wipe">Delete all trades</button>
         </div>
         <p class="muted small" id="st-usage"></p>
+        <p class="muted small">Prefer the previous layout? <a href="classic/" class="link">Open the classic version</a>. It uses the same saved data.</p>
       </div>`,
       `<button class="btn" type="button" data-act="close">Cancel</button><button class="btn primary" type="button" data-act="save-settings">Save settings</button>`);
     let bytes = 0;

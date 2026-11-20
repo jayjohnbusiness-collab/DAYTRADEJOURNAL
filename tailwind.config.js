@@ -1,7 +1,7 @@
 /** @type {import('tailwindcss').Config} */
 module.exports = {
   darkMode: 'class',
-  content: ['./index.html', './assets/js/**/*.js'],
+  content: ['./classic/index.html', './assets/js/app.js', './assets/js/charts.js'],
   theme: {
     extend: {
       colors: {
