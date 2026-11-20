@@ -1,3 +1,6 @@
 node_modules/
 .DS_Store
 *.log
+
+# Apple design skill: install locally (guideline text is Apple's, not redistributed)
+.claude/skills/apple-design/

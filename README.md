@@ -16,6 +16,23 @@ A calm, minimalist day trading journal that runs entirely in the browser. Trades
 
 The previous dashboard-style layout is kept at `classic/`. It reads the same saved data.
 
+## Design rules
+
+The interface follows Apple's Liquid Glass guidance:
+
+- **Glass only on the functional layer.** The sidebar, tab bar, + button and side panels are glass. Content cards (Today's P&L, the weekly review) are solid surfaces.
+- **iOS 27 optics.** The renderer (`assets/js/glass.js`) uses the iOS 27 regular-material model and values from [liquid_glass_widgets](https://github.com/sdegenaar/liquid_glass_widgets) (MIT): a paraxial lens, a brightness-adaptive frost, a half-point rim hairline, two rim-light lobes, and a clear lens for the selected tab.
+- **Accessibility.** Text meets 4.5:1 contrast. Reduce Transparency, Increase Contrast and Reduce Motion are respected, and Settings has a "Reduce transparency" switch and a System / Light / Dark appearance choice.
+
+## Claude Code skills
+
+- `.claude/skills/liquid-glass-widgets/` is the liquid_glass_widgets agent guide (MIT, license included). It targets Flutter code. Its platter rules and optical values are applied here by hand.
+- The [Apple design skill](https://github.com/dickwu/apple-design-skill) reviews designs against Apple's Human Interface Guidelines. It isn't committed because its reference pages are Apple's text. Install it locally with:
+
+  ```bash
+  npx skills add dickwu/apple-design-skill -a claude-code
+  ```
+
 ## Run it
 
 Open `index.html` in a browser. No build step is needed.

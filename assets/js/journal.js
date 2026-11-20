@@ -865,6 +865,9 @@
           <div class="f"><label for="st-fees">Default fees per trade</label><input id="st-fees" class="field num" inputmode="decimal" value="${esc(s.defaultFees)}"></div>
           <div class="f"><label for="st-mult">Default futures $/point</label><input id="st-mult" class="field num" inputmode="decimal" value="${esc(s.defaultMultiplier)}"></div>
         </div>
+        <div class="f"><span class="lbl" id="st-appear-l">Appearance</span>
+          <div class="seg full" role="group" aria-labelledby="st-appear-l">${['system', 'light', 'dark'].map((m) => `<button type="button" data-appearance="${m}" aria-pressed="${currentAppearance() === m}">${m === 'system' ? 'Match system' : m === 'light' ? 'Light' : 'Dark'}</button>`).join('')}</div>
+          <label class="check"><input type="checkbox" id="st-opaque" ${S.settings.opaque ? 'checked' : ''}> <span>Reduce transparency (solid panels instead of glass)</span></label></div>
         <div class="f"><span class="lbl">Playbook setups</span><div class="chips" id="st-setups">${s.strategies.map((x) => pill(x, 'data-rm-setup')).join('')}</div>
           <div class="add-row"><input id="st-new-setup" class="field" placeholder="Add a setup" maxlength="40" aria-label="New setup"><button class="btn" type="button" data-act="add-setup">Add</button></div></div>
         <div class="f"><span class="lbl">Trading rules (your daily checklist)</span><div class="chips" id="st-rules">${(s.rules || []).map((x) => pill(x, 'data-rm-rule')).join('')}</div>
@@ -906,6 +909,8 @@
     s.dailyLossLimit = Math.max(0, num($('#st-limit').value) || 0);
     s.defaultFees = Math.max(0, num($('#st-fees').value) || 0);
     s.defaultMultiplier = Math.max(0, num($('#st-mult').value) || 1);
+    s.opaque = $('#st-opaque').checked;
+    applyOpaque();
     persistSettings(); closeSheet(); render(); toast('Settings saved');
   }
   function restoreBackup(file) {
@@ -999,6 +1004,21 @@
     try { t = localStorage.getItem(Store.KEYS.theme); } catch (e) { /* storage blocked */ }
     if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
   }
+  function currentAppearance() {
+    let t = null;
+    try { t = localStorage.getItem(Store.KEYS.theme); } catch (e) { /* storage blocked */ }
+    return t === 'light' || t === 'dark' ? t : 'system';
+  }
+  function setAppearance(mode) {
+    const root = document.documentElement;
+    if (mode === 'system') { delete root.dataset.theme; Store.setTheme('system'); }
+    else { root.dataset.theme = mode; Store.setTheme(mode); }
+    Glass.refresh(); render();
+  }
+  function applyOpaque() {
+    const sys = matchMedia('(prefers-reduced-transparency: reduce), (prefers-contrast: more)').matches;
+    document.documentElement.classList.toggle('opaque-ui', !!S.settings.opaque || sys);
+  }
   function toggleTheme() {
     const root = document.documentElement;
     const dark = root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
@@ -1080,6 +1100,7 @@
     ['[data-mood]', (b) => { form.mood = b.dataset.mood; $$('[data-mood]').forEach((x) => x.setAttribute('aria-pressed', x === b)); }],
     ['[data-mistake]', (b) => { const k = b.dataset.mistake; if (form.mistakes.has(k)) form.mistakes.delete(k); else form.mistakes.add(k); b.setAttribute('aria-pressed', form.mistakes.has(k)); }],
     ['[data-rm-setup]', (b) => { S.settings.strategies = S.settings.strategies.filter((x) => x !== b.dataset.rmSetup); persistSettings(); b.closest('.chip').remove(); }],
+    ['[data-appearance]', (b) => { setAppearance(b.dataset.appearance); $$('[data-appearance]').forEach((x) => x.setAttribute('aria-pressed', x === b)); }],
     ['[data-plan]', (b) => { form.plan = form.plan === b.dataset.plan ? null : b.dataset.plan; form.planTouched = true; syncPlan(); }],
     ['[data-plan-setup]', (b) => b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true')],
     ['[data-rm-rule]', (b) => { S.settings.rules = (S.settings.rules || []).filter((x) => x !== b.dataset.rmRule); persistSettings(); b.closest('.chip').remove(); }],
@@ -1139,6 +1160,7 @@
   function init() {
     $('#sheet').inert = true;
     applySavedTheme();
+    applyOpaque();
     Glass.refresh();
     const saved = Store.loadTrades();
     if (saved) S.trades = saved;

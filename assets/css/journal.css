@@ -4,12 +4,12 @@
   --bg: #eceeea;
   --ink: #15181b;
   --ink-2: #4b5359;
-  --ink-3: #7f878d;
+  --ink-3: #586066;
   --line: rgba(21, 24, 27, 0.1);
   --line-strong: rgba(21, 24, 27, 0.18);
-  --gain: #0b8f5f;
-  --loss: #cf3a48;
-  --warn: #b7720a;
+  --gain: #08704a;
+  --loss: #b52f3d;
+  --warn: #8f5806;
   --field: rgba(255, 255, 255, 0.55);
   --glass-fb: rgba(255, 255, 255, 0.6);
   --inverse-bg: #15181b;
@@ -21,10 +21,19 @@
   --scene-3: #ead9bd;
   --scene-line: #15181b;
   --scene-line-a: 0.06;
-  --glass-tint: #ffffff;
-  --glass-tint-a: 0.34;
-  --glass-rim: 0.55;
-  --glass-shadow: 0.16;
+  /* iOS 27 regular glass, light appearance (liquid_glass_widgets ios27Light) */
+  --glass-tint: #f8f8f8;
+  --glass-tint-a: 0.53;
+  --glass-sat: 2.1;
+  --glass-frost: 0.73;
+  --glass-rim-shade: 1;
+  --glass-rim-light: 1;
+  --glass-rim-ends: 0.2;
+  --glass-light-y: -1;   /* lit from the top */
+  --glass-body-shade: 0;
+  --glass-shadow: 0.05;
+  /* solid content surfaces (inset-grouped cards) */
+  --solid: rgba(255, 255, 255, 0.86);
 
   --font-ui: "Geist", "Inter", -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-num: "Geist Mono", "JetBrains Mono", ui-monospace, Menlo, monospace;
@@ -34,26 +43,30 @@
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #0d0f11; --ink: #eceff1; --ink-2: #a8b0b6; --ink-3: #6c757c;
+    --bg: #0d0f11; --ink: #eceff1; --ink-2: #a8b0b6; --ink-3: #8d969d;
     --line: rgba(255, 255, 255, 0.08); --line-strong: rgba(255, 255, 255, 0.16);
     --gain: #3dd68c; --loss: #ff6b72; --warn: #f2b04a;
     --field: rgba(255, 255, 255, 0.05); --glass-fb: rgba(28, 31, 35, 0.62);
     --inverse-bg: #eceff1; --inverse-ink: #111315;
     --scene-base: #0e1012; --scene-1: #14392a; --scene-2: #18283a; --scene-3: #3a2b14;
     --scene-line: #ffffff; --scene-line-a: 0.045;
-    --glass-tint: #1a1d21; --glass-tint-a: 0.42; --glass-rim: 0.32; --glass-shadow: 0.45;
+    --glass-tint: #ffffff; --glass-tint-a: 0.12; --glass-sat: 1.4; --glass-frost: 0.85;
+    --glass-rim-shade: 1; --glass-rim-light: 1.15; --glass-rim-ends: 0; --glass-light-y: 1; --glass-body-shade: 0.28; --glass-shadow: 0;
+    --solid: rgba(28, 30, 33, 0.9);
     color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
-  --bg: #0d0f11; --ink: #eceff1; --ink-2: #a8b0b6; --ink-3: #6c757c;
+  --bg: #0d0f11; --ink: #eceff1; --ink-2: #a8b0b6; --ink-3: #8d969d;
   --line: rgba(255, 255, 255, 0.08); --line-strong: rgba(255, 255, 255, 0.16);
   --gain: #3dd68c; --loss: #ff6b72; --warn: #f2b04a;
   --field: rgba(255, 255, 255, 0.05); --glass-fb: rgba(28, 31, 35, 0.62);
   --inverse-bg: #eceff1; --inverse-ink: #111315;
   --scene-base: #0e1012; --scene-1: #14392a; --scene-2: #18283a; --scene-3: #3a2b14;
   --scene-line: #ffffff; --scene-line-a: 0.045;
-  --glass-tint: #1a1d21; --glass-tint-a: 0.42; --glass-rim: 0.32; --glass-shadow: 0.45;
+  --glass-tint: #ffffff; --glass-tint-a: 0.12; --glass-sat: 1.4; --glass-frost: 0.85;
+  --glass-rim-shade: 1; --glass-rim-light: 1.15; --glass-rim-ends: 0; --glass-light-y: 1; --glass-body-shade: 0.28; --glass-shadow: 0;
+  --solid: rgba(28, 30, 33, 0.9);
   color-scheme: dark;
 }
 
@@ -259,7 +272,7 @@ select.field { width: auto; appearance: none; padding-right: 30px; background-im
 /* ---------- mobile chrome ---------- */
 .dock { display: none; }
 .tabbar { display: flex; align-items: center; justify-content: space-around; border-radius: 30px; padding: 6px; flex: 1; height: 62px; }
-.tabbar a { position: relative; flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 0; border-radius: 22px; color: var(--ink-2); text-decoration: none; font-size: 10.5px; font-weight: 500; }
+.tabbar a { position: relative; flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 0; border-radius: 22px; color: var(--ink-2); text-decoration: none; font-size: 11px; font-weight: 500; }
 .tabbar a[aria-current="page"] { color: var(--ink); }
 .fab { width: 62px; height: 62px; border-radius: 31px; display: grid; place-items: center; color: var(--ink); flex: none; }
 .fab svg { width: 22px; height: 22px; stroke-width: 2; }
@@ -448,3 +461,30 @@ svg.icon.tiny { width: 13px; height: 13px; margin-left: 6px; vertical-align: -2p
 .sheet .row { grid-template-columns: 52px minmax(0, 1fr) 48px 96px; margin: 0; width: 100%; padding: 11px 6px; }
 .sheet .row .setup, .sheet .row .r { display: none; }
 .sheet .row .side { display: block; }
+
+/* ---------- iOS 26/27 platter rules ---------- */
+/* Glass is for navigation and floating chrome only. Content cards are solid. */
+.surface { background: var(--solid); box-shadow: inset 0 0 0 1px var(--line), 0 1px 2px rgba(0, 0, 0, 0.04); }
+/* Content fades softly where it scrolls under the edges (scroll edge effect: soft). */
+.pane {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 20px, #000 calc(100% - 28px), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 20px, #000 calc(100% - 28px), transparent 100%);
+}
+
+/* ---------- accessibility states (HIG: Materials, Accessibility) ---------- */
+/* Reduce Transparency or the in-app setting: glass becomes an opaque surface. */
+.opaque-ui #scene { display: none; }
+.opaque-ui body { background: var(--scene-base); }
+.opaque-ui [data-glass] { background: var(--solid); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: inset 0 0 0 1px var(--line-strong); }
+.opaque-ui .pane { -webkit-mask-image: none; mask-image: none; }
+.opaque-ui .nav a[aria-current="page"], .opaque-ui .tabbar a[aria-current="page"] { background: var(--field); box-shadow: inset 0 0 0 1px var(--line-strong); }
+/* Increase Contrast: stronger separators and secondary text. */
+@media (prefers-contrast: more) {
+  :root { --line: rgba(21, 24, 27, 0.28); --line-strong: rgba(21, 24, 27, 0.45); --ink-2: #2f363b; --ink-3: #454c52; }
+  :root[data-theme="dark"] { --line: rgba(255, 255, 255, 0.28); --line-strong: rgba(255, 255, 255, 0.45); --ink-2: #d3d9dd; --ink-3: #b3bbc1; }
+}
+@media (prefers-contrast: more) and (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --line: rgba(255, 255, 255, 0.28); --line-strong: rgba(255, 255, 255, 0.45); --ink-2: #d3d9dd; --ink-3: #b3bbc1; }
+}
+.check { display: flex; gap: 10px; align-items: center; margin-top: 8px; font-size: 13px; color: var(--ink-2); cursor: pointer; }
+.check input { width: 16px; height: 16px; accent-color: var(--ink); }
