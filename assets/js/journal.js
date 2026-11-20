@@ -1,0 +1,1156 @@
+/*
+ * Zenith Journal — UI controller for the main page (index.html).
+ * Uses the shared, tested data layer: assets/js/metrics.js, csv.js, store.js.
+ * Same storage keys as the original site, so existing journals carry over.
+ */
+(() => {
+  'use strict';
+  const M = window.ZMetrics;
+  const Csv = window.ZCsv;
+  const Store = window.ZStore;
+  const Glass = window.ZGlass || { refresh() {}, setSheet() {} };
+
+  const $ = (s, el = document) => el.querySelector(s);
+  const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const r2 = M.round2;
+  const pad = (n) => String(n).padStart(2, '0');
+  const ds = M.toDateStr;
+  const pdate = M.parseDate;
+  const ts = M.tradeTimestamp;
+  const todayStr = () => ds(new Date());
+  const money = (n, sign = true) => `${sign ? (n > 0 ? '+' : n < 0 ? '−' : '') : n < 0 ? '−' : ''}$${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const short = (n) => { const a = Math.abs(n); const s = a >= 10000 ? `${(a / 1000).toFixed(1)}k` : a.toLocaleString('en-US', { maximumFractionDigits: 0 }); return `${n > 0 ? '+' : n < 0 ? '−' : ''}$${s}`; };
+  const cls = (n) => (n > 0 ? 'gain' : n < 0 ? 'loss' : '');
+  const fR = (r) => (Number.isFinite(r) ? `${r > 0 ? '+' : ''}${r.toFixed(2)}R` : '—');
+  const pf = (v) => (v === Infinity ? '∞' : v.toFixed(2));
+  const hourLabel = (h) => `${h % 12 === 0 ? 12 : h % 12}${h >= 12 ? 'pm' : 'am'}`;
+  const sideLabel = (d) => (d === 'SHORT' ? 'Short' : 'Long');
+  const fmtDay = (d, opts = { weekday: 'short', month: 'short', day: 'numeric' }) => pdate(d).toLocaleDateString('en-US', opts);
+  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  const num = (v) => { const n = parseFloat(String(v ?? '').replace(/[$,\s]/g, '')); return Number.isFinite(n) ? n : NaN; };
+
+  const MOODS = ['Focused', 'Calm', 'Confident', 'FOMO', 'Anxious', 'Revenge'];
+  const BAD = ['FOMO', 'Anxious', 'Revenge', 'Greedy'];
+  const RISK_LABEL = { price: 'Stop price', dollars: '$ risk', points: 'Risk (pts)', rr: 'R multiple' };
+
+  // ---------------------------------------------------------------- state
+  const S = {
+    trades: [],
+    settings: Store.loadSettings(),
+    dayNotes: Store.loadDayNotes(),
+    plans: Store.load('plans', {}),
+    reviews: Store.load('reviews', {}),
+    prefs: Store.load('prefs', {}),
+    view: 'today',
+    range: 30,
+    period: 7,
+    filters: { res: 'all', q: '', setup: '', side: '', from: '', to: '' },
+    dayLimit: 20,
+    cal: (() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1); })(),
+    sheet: null,
+  };
+
+  function persistTrades() {
+    if (Store.saveTrades(S.trades)) return true;
+    toast('Browser storage is full. Remove some screenshots or export a backup.', 'warn');
+    return false;
+  }
+  const persistSettings = () => Store.saveSettings(S.settings);
+
+  // ---------------------------------------------------------------- analytics helpers
+  const sorted = (list) => M.sortChronological(list);
+  function since(days, list = S.trades) {
+    if (!days) return list;
+    const c = new Date(); c.setHours(0, 0, 0, 0); c.setDate(c.getDate() - days + 1);
+    return list.filter((t) => pdate(t.date) >= c);
+  }
+  const summary = (list) => M.summarize(list, M.num(S.settings.startingBalance));
+  const hourOf = (t) => parseInt(String(t.time).split(':')[0], 10);
+  const todayTrades = () => S.trades.filter((t) => t.date === todayStr());
+  const fmtStamp = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : `${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+
+  /** Monday of the week containing `d`, as YYYY-MM-DD. */
+  function weekStart(d = new Date()) {
+    const x = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    x.setDate(x.getDate() - ((x.getDay() + 6) % 7));
+    return ds(x);
+  }
+  function prevWeekStart() { const d = pdate(weekStart()); d.setDate(d.getDate() - 7); return ds(d); }
+  const weekTrades = () => S.trades.filter((t) => t.date >= weekStart());
+  const savePlans = () => Store.save('plans', S.plans);
+  const saveReviews = () => Store.save('reviews', S.reviews);
+  const savePrefs = () => Store.save('prefs', S.prefs);
+
+  /** Today is locked once the loss limit or the plan's max trades is reached. */
+  function lockState() {
+    const tl = todayTrades();
+    const net = r2(tl.reduce((a, t) => a + t.pnl, 0));
+    const limit = M.num(S.settings.dailyLossLimit);
+    const plan = S.plans[todayStr()];
+    if (limit > 0 && net <= -limit) return { locked: true, reason: `You hit your daily loss limit of ${money(limit, false)}.` };
+    if (plan && plan.maxTrades > 0 && tl.length >= plan.maxTrades) return { locked: true, reason: `You've taken ${plural(tl.length, 'trade')}, your max for today.` };
+    return { locked: false, reason: '' };
+  }
+
+  /** Suggest whether a trade followed the plan for its day. Returns { status, why }. */
+  function suggestPlan(date, setup, excludeId) {
+    const plan = S.plans[date];
+    if (!plan) return { status: null, why: 'No plan set for this day.' };
+    const n = S.trades.filter((t) => t.date === date && t.id !== excludeId).length;
+    if (plan.maxTrades > 0 && n >= plan.maxTrades) return { status: 'broke', why: `Over your max of ${plan.maxTrades} trades.` };
+    if (plan.setups && plan.setups.length && setup && !plan.setups.includes(setup)) return { status: 'broke', why: `${setup} isn't on today's setup list.` };
+    return { status: 'followed', why: 'Matches today\'s plan.' };
+  }
+
+  function takeaways(list) {
+    if (list.length < 3) return ['Log a few more trades to see patterns here.'];
+    const out = [];
+    const setups = M.groupBy(list, (t) => t.setup).filter((r) => r.count >= 2);
+    const hours = M.groupBy(list, hourOf);
+    const moods = list.filter((t) => BAD.includes(t.emotion));
+    const mist = list.filter((t) => t.mistakes && t.mistakes.length);
+    if (setups.length && setups[0].net > 0) out.push(`${setups[0].key} is your best setup: ${short(setups[0].net)} over ${plural(setups[0].count, 'trade')} at ${setups[0].winRate.toFixed(0)}% wins.`);
+    const best = hours.length ? hours.reduce((a, b) => (b.net > a.net ? b : a)) : null;
+    if (best && best.net > 0) out.push(`Your best hour is ${hourLabel(best.key)}–${hourLabel(best.key + 1)}. Trade your full size there.`);
+    const mn = moods.reduce((a, t) => a + t.pnl, 0);
+    if (moods.length && mn < 0) out.push(`Trades taken while FOMO, anxious or revenge-driven cost ${short(mn)}. Step away when you notice that state.`);
+    const ms = mist.reduce((a, t) => a + t.pnl, 0);
+    if (mist.length && ms < 0) out.push(`Tagged mistakes cost ${short(ms)} across ${plural(mist.length, 'trade')}.`);
+    if (setups.length > 1 && setups[setups.length - 1].net < 0) out.push(`${setups[setups.length - 1].key} lost ${short(setups[setups.length - 1].net)}. Pause it until you review the losers.`);
+    if (!out.length) out.push('Execution looks clean. Keep following the plan and logging every trade.');
+    return out.slice(0, 4);
+  }
+
+  // ---------------------------------------------------------------- shared renderers
+  function tradeRow(t, showDate) {
+    const when = showDate ? fmtDay(t.date, { month: 'short', day: 'numeric' }) : t.time;
+    return `<button type="button" class="row" data-trade="${esc(t.id)}">
+      <span class="t num">${esc(when)}</span>
+      <span class="sym">${esc(t.ticker)}${t.mistakes && t.mistakes.length ? '<span class="flag" title="Has a mistake tag"></span>' : ''}${t.planStatus === 'broke' ? '<span class="flag warn" title="Broke plan"></span>' : ''}${t.screenshot ? '<svg class="icon tiny" aria-label="Has screenshot"><use href="#i-image"/></svg>' : ''}</span>
+      <span class="side">${sideLabel(t.direction)}</span>
+      <span class="setup">${esc(t.setup)}${t.history && t.history.length ? ' <span class="edited">edited</span>' : ''}</span>
+      <span class="r num">${fR(t.rMultiple)}</span>
+      <span class="pl num ${cls(t.pnl)}">${money(t.pnl)}</span>
+    </button>`;
+  }
+
+  function equitySVG(list) {
+    const wrap = $('#equity');
+    const w = Math.max(280, wrap.clientWidth || 600), h = 240, padB = 22, padT = 16, gut = 70;
+    const ord = sorted(list);
+    const pts = [0]; let cum = 0;
+    for (const t of ord) { cum += t.pnl; pts.push(r2(cum)); }
+    if (ord.length < 2) { wrap.innerHTML = '<p class="empty">Log at least two trades in this range to draw the curve.</p>'; return; }
+    const min = Math.min(0, ...pts), max = Math.max(0, ...pts), span = max - min || 1;
+    const x = (i) => (i / (pts.length - 1)) * (w - gut);
+    const y = (v) => padT + (1 - (v - min) / span) * (h - padT - padB);
+    const line = pts.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('');
+    const end = pts[pts.length - 1];
+    const color = end >= 0 ? 'var(--gain)' : 'var(--loss)';
+    const area = `${line}L${x(pts.length - 1).toFixed(1)},${y(min).toFixed(1)}L0,${y(min).toFixed(1)}Z`;
+    const ticks = [max, (max + min) / 2, min].map((v) => `<line x1="0" x2="${w - gut}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${w}" y="${y(v) + 4}" text-anchor="end">${short(r2(v)).replace('+', '')}</text>`).join('');
+    wrap.innerHTML = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Equity curve from ${fmtDay(ord[0].date)} to ${fmtDay(ord[ord.length - 1].date)}, ending at ${money(end)}">
+      <defs><linearGradient id="eqf" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".18"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>
+      ${ticks}
+      ${min < 0 && max > 0 ? `<line x1="0" x2="${w - gut}" y1="${y(0)}" y2="${y(0)}" stroke="var(--line-strong)" stroke-dasharray="3 4"/>` : ''}
+      <path d="${area}" fill="url(#eqf)"/>
+      <path d="${line}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+      <circle cx="${x(pts.length - 1)}" cy="${y(end)}" r="7" fill="${color}" opacity=".18"/>
+      <circle cx="${x(pts.length - 1)}" cy="${y(end)}" r="3.5" fill="${color}"/>
+      <text x="0" y="${h - 4}">${fmtDay(ord[0].date, { month: 'short', day: 'numeric' })}</text><text x="${w - gut}" y="${h - 4}" text-anchor="end">${fmtDay(ord[ord.length - 1].date, { month: 'short', day: 'numeric' })}</text>
+    </svg>`;
+  }
+
+  function divRows(rows, label) {
+    if (!rows.length) return '<p class="muted small">Nothing to show for this period.</p>';
+    const max = Math.max(1, ...rows.map((r) => Math.abs(r.net)));
+    return rows.map((r) => `<div class="drow"><span class="lab">${esc(label(r))}<small>${r.count}</small></span><span class="dtrack"><span class="dbar ${r.net < 0 ? 'neg' : 'pos'}" style="--w:${((Math.abs(r.net) / max) * 50).toFixed(1)}%"></span></span><span class="val num ${cls(r.net)}">${short(r.net)}</span></div>`).join('');
+  }
+
+  // ---------------------------------------------------------------- today
+  function limitState() {
+    const tl = todayTrades();
+    const net = r2(tl.reduce((a, t) => a + t.pnl, 0));
+    const limit = M.num(S.settings.dailyLossLimit);
+    const used = limit > 0 && net < 0 ? Math.min(100, (-net / limit) * 100) : 0;
+    return { tl, net, limit, used };
+  }
+
+  function renderToday() {
+    const now = new Date();
+    $('#today-date').textContent = now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+    const { tl, net, limit, used } = limitState();
+    const s = summary(tl);
+    const lk = lockState();
+    const plEl = $('#today-pl');
+    plEl.textContent = money(net);
+    plEl.className = `hero-num num ${cls(net)}`;
+    $('#hero').classList.toggle('locked', lk.locked);
+    $('#hero-label').innerHTML = lk.locked ? '<svg class="icon"><use href="#i-lock"/></svg>Done for today' : 'Net P&amp;L today';
+    $('#today-sub').innerHTML = lk.locked
+      ? `${esc(lk.reason)} <button type="button" class="link" data-act="today-journal">Write today's journal</button>`
+      : esc(tl.length ? `${plural(tl.length, 'trade')} · ${s.wins} won, ${s.losses} lost` : 'No trades yet today');
+    $$('[data-act="log"]').forEach((b) => b.classList.toggle('locked', lk.locked));
+    renderPlan();
+    $('#limit-fill').style.width = `${used}%`;
+    $('#limit-fill').className = used >= 100 ? 'loss' : used >= 50 ? 'warn' : '';
+    $('#limit-bar').setAttribute('aria-valuenow', used.toFixed(0));
+    if (limit > 0) {
+      $('#limit-text').textContent = `${money(Math.max(0, -net), false)} of ${money(limit, false)}`;
+      $('#limit-note').textContent = used >= 100 ? 'Limit reached. Stop trading for today.' : used >= 50 ? 'Over halfway. Cut size or stop.' : `${money(limit - Math.max(0, -net), false)} of room left`;
+    } else {
+      $('#limit-text').textContent = 'Off';
+      $('#limit-note').textContent = 'Set a daily loss limit in Settings.';
+    }
+
+    equitySVG(since(S.range));
+
+    const m = summary(since(30));
+    const prior = S.trades.filter((t) => { const d = pdate(t.date); const a = new Date(); a.setHours(0, 0, 0, 0); const b = new Date(a); a.setDate(a.getDate() - 59); b.setDate(b.getDate() - 29); return d >= a && d < b; });
+    const p = summary(prior);
+    const ok = (v) => Number.isFinite(v) && v !== Infinity;
+    const delta = (a, b, f) => (prior.length && ok(a) && ok(b) ? `${a - b >= 0 ? '▲' : '▼'} ${f(Math.abs(a - b))} vs prior 30d` : 'last 30 days');
+    $('#today-stats').innerHTML = [
+      ['Win rate', `${m.winRate.toFixed(0)}%`, delta(m.winRate, p.winRate, (v) => `${v.toFixed(0)} pts`)],
+      ['Profit factor', pf(m.profitFactor), delta(m.profitFactor, p.profitFactor, (v) => v.toFixed(2))],
+      ['Avg R', fR(m.avgR), delta(m.avgR, p.avgR, (v) => `${v.toFixed(2)}R`)],
+    ].map(([l, v, e]) => `<div class="stat"><span>${l}</span><b>${v}</b><em>${e}</em></div>`).join('');
+
+    const tips = takeaways(since(30));
+    $('#today-tip').textContent = tips[1] || tips[0];
+
+    const wk = summary(weekTrades());
+    const done = !!S.reviews[weekStart()];
+    const ready = [5, 6, 0].includes(now.getDay());
+    $('#review-pill').textContent = done ? 'Done' : ready ? 'Ready' : 'In progress';
+    $('#review-pill').className = `pill${ready && !done ? ' ready' : ''}`;
+    $('#review-sub').innerHTML = `<span class="num ${cls(wk.net)}">${money(wk.net)}</span> over ${plural(wk.count, 'trade')} this week${ready && !done ? ' · three quick questions to answer' : ''}`;
+
+    const recent = [...S.trades].sort((a, b) => ts(b) - ts(a)).slice(0, 6);
+    $('#recent').innerHTML = recent.length ? recent.map((t) => tradeRow(t, true)).join('') : '<p class="empty">No trades yet. Press N or "Log trade" to add your first one.</p>';
+  }
+
+  // ---------------------------------------------------------------- journal
+  function journalList() {
+    const f = S.filters;
+    const q = f.q.trim().toLowerCase();
+    return S.trades.filter((t) => {
+      if (f.res === 'win' && !(t.pnl > 0)) return false;
+      if (f.res === 'loss' && !(t.pnl < 0)) return false;
+      if (f.res === 'mistake' && !(t.mistakes && t.mistakes.length)) return false;
+      if (f.setup && t.setup !== f.setup) return false;
+      if (f.side && t.direction !== f.side) return false;
+      if (f.from && t.date < f.from) return false;
+      if (f.to && t.date > f.to) return false;
+      if (q && !`${t.ticker} ${t.setup} ${t.notes || ''} ${t.emotion} ${(t.mistakes || []).join(' ')}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }
+
+  function renderJournal() {
+    const setups = [...new Set([...S.settings.strategies, ...S.trades.map((t) => t.setup)])].filter(Boolean).sort();
+    $('#f-setup').innerHTML = `<option value="">All setups</option>${setups.map((s) => `<option${s === S.filters.setup ? ' selected' : ''}>${esc(s)}</option>`).join('')}`;
+    const list = journalList();
+    const s = summary(list);
+    $('#journal-sub').innerHTML = `${plural(list.length, 'trade')} · <span class="num ${cls(s.net)}">${money(s.net)}</span>`;
+    const byDay = new Map();
+    for (const t of [...list].sort((a, b) => ts(b) - ts(a))) { if (!byDay.has(t.date)) byDay.set(t.date, []); byDay.get(t.date).push(t); }
+    const days = [...byDay].slice(0, S.dayLimit);
+    $('#days').innerHTML = days.length ? days.map(([d, items]) => {
+      const n = r2(items.reduce((a, t) => a + t.pnl, 0));
+      return `<div class="day"><div class="day-h"><h3><button type="button" class="link" data-day="${d}">${esc(fmtDay(d))}</button></h3><span>${plural(items.length, 'trade')} · <span class="num ${cls(n)}">${money(n)}</span></span></div><div class="rows">${items.map((t) => tradeRow(t)).join('')}</div></div>`;
+    }).join('') : `<p class="empty">${S.trades.length ? 'No trades match. Clear the search or filters.' : 'Your journal is empty. Log a trade or import a CSV from your broker.'}</p>`;
+    $('#more-days').hidden = byDay.size <= S.dayLimit;
+  }
+
+  // ---------------------------------------------------------------- calendar
+  function renderCalendar() {
+    const m = S.cal, y = m.getFullYear(), mo = m.getMonth();
+    $('#t-cal').textContent = m.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+    const daily = M.dailyPnl(S.trades);
+    const prefix = `${y}-${pad(mo + 1)}`;
+    const md = Object.entries(daily).filter(([d]) => d.startsWith(prefix));
+    const net = r2(md.reduce((a, [, v]) => a + v.net, 0));
+    $('#cal-net').textContent = money(net); $('#cal-net').className = `num ${cls(net)}`;
+    $('#cal-green').textContent = `${md.filter(([, v]) => v.net > 0).length} / ${md.length}`;
+    $('#cal-count').textContent = md.reduce((a, [, v]) => a + v.count, 0);
+    const max = Math.max(1, ...md.map(([, v]) => Math.abs(v.net)));
+    const first = new Date(y, mo, 1).getDay(), days = new Date(y, mo + 1, 0).getDate(), weeks = Math.ceil((first + days) / 7);
+    const today = todayStr();
+    let html = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d) => `<div class="dow">${d}</div>`).join('') + '<div class="dow w">Week</div>';
+    for (let w = 0; w < weeks; w++) {
+      let wn = 0, wc = 0;
+      for (let i = 0; i < 7; i++) {
+        const d = new Date(y, mo, 1 - first + w * 7 + i), k = ds(d), info = daily[k];
+        const note = !!(S.dayNotes[k] && S.dayNotes[k].trim());
+        let style = '';
+        if (info) {
+          wn += info.net; wc += info.count;
+          const a = (6 + 22 * Math.min(1, Math.abs(info.net) / max)).toFixed(0);
+          style = `background: color-mix(in srgb, var(${info.net >= 0 ? '--gain' : '--loss'}) ${a}%, transparent)`;
+        }
+        html += `<button type="button" class="cell${info ? ' has' : ''}${d.getMonth() !== mo ? ' out' : ''}${k === today ? ' today' : ''}" data-day="${k}" style="${style}" aria-label="${esc(fmtDay(k, { weekday: 'long', month: 'long', day: 'numeric' }))}${info ? `, ${money(info.net)}, ${plural(info.count, 'trade')}` : ''}${note ? ', has journal entry' : ''}">
+          <span class="d">${d.getDate()}${note ? '<i class="note-dot" aria-hidden="true"></i>' : ''}</span>${info ? `<b class="${cls(info.net)}">${short(info.net)}</b>` : ''}</button>`;
+      }
+      html += `<div class="wk"><span>Week ${w + 1}</span><b class="${cls(wn)}">${wc ? short(r2(wn)) : '—'}</b></div>`;
+    }
+    $('#cal').innerHTML = html;
+  }
+
+  // ---------------------------------------------------------------- insights
+  function renderInsights() {
+    const list = S.period === 7 ? weekTrades() : since(S.period);
+    const s = summary(list);
+    $('#ins-title').textContent = S.period === 7 ? `Weekly review · week of ${fmtDay(weekStart(), { month: 'short', day: 'numeric' })}` : S.period === 30 ? 'Last 30 days' : 'All time';
+    renderReviewForm();
+    const planRows = M.groupBy(list.filter((t) => t.planStatus), (t) => t.planStatus, ['followed', 'broke']).filter((r) => r.count);
+    $('#ins-plan').innerHTML = divRows(planRows, (r) => (r.key === 'followed' ? 'Followed plan' : 'Broke plan'));
+    const broke = planRows.find((r) => r.key === 'broke'), kept = planRows.find((r) => r.key === 'followed');
+    $('#ins-plan-lede').innerHTML = planRows.length
+      ? `${kept ? `Following your plan: <b class="num ${cls(kept.net)}">${short(kept.net)}</b>.` : ''}${broke ? ` Breaking it: <b class="num ${cls(broke.net)}">${short(broke.net)}</b>.` : ''}`
+      : 'Set a daily plan on Today. Each trade you log is then marked as following or breaking it.';
+    $('#ins-kpis').innerHTML = [
+      ['Net P&L', `<span class="${cls(s.net)}">${short(s.net)}</span>`, plural(s.count, 'trade')],
+      ['Win rate', `${s.winRate.toFixed(0)}%`, `${s.wins} won · ${s.losses} lost`],
+      ['Profit factor', pf(s.profitFactor), `avg ${fR(s.avgR)}`],
+      ['Max drawdown', `<span class="${s.drawdown.amount ? 'loss' : ''}">${s.drawdown.amount ? '−' : ''}${short(s.drawdown.amount).replace('+', '')}</span>`, 'peak to trough'],
+    ].map(([l, v, e]) => `<div class="stat"><span>${l}</span><b>${v}</b><em>${e}</em></div>`).join('');
+    $('#ins-takeaways').innerHTML = takeaways(list).map((t) => `<li>${esc(t)}</li>`).join('');
+
+    const setups = M.groupBy(list, (t) => t.setup);
+    $('#ins-setups').innerHTML = divRows(setups, (r) => r.key);
+    $('#ins-setup-lede').innerHTML = setups.length ? `<b>${esc(setups[0].key)}</b> carries your P&amp;L.${setups.length > 1 && setups[setups.length - 1].net < 0 ? ` <b>${esc(setups[setups.length - 1].key)}</b> gives it back.` : ''}` : '';
+
+    const hours = M.groupBy(list, hourOf).sort((a, b) => a.key - b.key);
+    $('#ins-hours').innerHTML = divRows(hours, (r) => `${hourLabel(r.key)}–${hourLabel(r.key + 1)}`);
+    const am = r2(hours.filter((h) => h.key < 11).reduce((a, h) => a + h.net, 0)), pm = r2(hours.filter((h) => h.key >= 11).reduce((a, h) => a + h.net, 0));
+    $('#ins-hour-lede').innerHTML = hours.length ? `Before 11am: <b class="num ${cls(am)}">${short(am)}</b>. After: <b class="num ${cls(pm)}">${short(pm)}</b>.` : '';
+
+    const moods = M.groupBy(list, (t) => t.emotion, [...MOODS, ...new Set(list.map((t) => t.emotion).filter((e) => !MOODS.includes(e)))]).filter((r) => r.count);
+    $('#ins-moods').innerHTML = divRows(moods, (r) => r.key);
+    const bad = r2(moods.filter((r) => BAD.includes(r.key)).reduce((a, r) => a + r.net, 0));
+    $('#ins-mood-lede').innerHTML = moods.length ? (bad < 0 ? `Emotional trades cost <b class="num loss">${short(bad)}</b>.` : 'No measurable cost from emotional trades in this period.') : '';
+
+    const B = M.rDistribution(list);
+    const cmax = Math.max(1, ...B.map((b) => b.count));
+    $('#ins-r').innerHTML = B.map((b, i) => `<div><b>${b.count}</b><i class="${i < 3 ? 'neg' : i > 3 ? 'pos' : ''}" style="height:${Math.max(3, (b.count / cmax) * 100)}%"></i><span>${esc(b.label.replace('-', '−'))}</span></div>`).join('');
+    const rs = list.map((t) => t.rMultiple).filter(Number.isFinite);
+    const big = rs.filter((r) => r >= 2).length, losers = rs.filter((r) => r < 0), cut = losers.filter((r) => r > -1.1).length;
+    $('#ins-r-lede').innerHTML = rs.length ? `<b>${plural(big, 'trade')}</b> paid 2R or more. <b>${losers.length ? Math.round((cut / losers.length) * 100) : 0}%</b> of losers were cut at about 1R or less.` : 'Add stops to your trades to see R multiples.';
+
+    const syms = M.groupBy(list, (t) => t.ticker);
+    const symRows = syms.length > 8 ? [...syms.slice(0, 5), ...syms.slice(-3)] : syms;
+    $('#ins-syms').innerHTML = divRows(symRows, (r) => r.key);
+    $('#ins-sym-lede').innerHTML = syms.length ? `Best: <b>${esc(syms[0].key)}</b>. Worst: <b>${esc(syms[syms.length - 1].key)}</b>.` : '';
+
+    const mis = M.groupBy(list, (t) => t.mistakes || []).sort((a, b) => a.net - b.net);
+    $('#ins-mis').innerHTML = divRows(mis, (r) => r.key);
+    $('#ins-mis-lede').innerHTML = mis.length ? `<b>${esc(mis[0].key)}</b> is your most expensive habit.` : 'No mistake tags in this period.';
+  }
+
+  // ---------------------------------------------------------------- plan, lockout, weekly review
+  function renderPlan() {
+    const el = $('#plan');
+    const d = todayStr();
+    const plan = S.plans[d];
+    const rule = S.reviews[prevWeekStart()] && S.reviews[prevWeekStart()].rule ? S.reviews[prevWeekStart()].rule.trim() : '';
+    const ruleLine = rule ? `<p class="week-rule"><span>This week's rule</span>${esc(rule)}</p>` : '';
+    if (!plan) {
+      el.innerHTML = `<div class="plan-h"><div><h2>Plan for today</h2><p class="muted">Before the open: set your max trades, the setups you'll take and check your rules.</p></div><button class="btn primary" type="button" data-act="plan">Set today's plan</button></div>${ruleLine}`;
+      return;
+    }
+    const n = todayTrades().length;
+    const rules = (S.settings.rules || []).length ? S.settings.rules : Object.keys(plan.rules || {});
+    const checked = rules.filter((r) => plan.rules && plan.rules[r]).length;
+    const max = plan.maxTrades || 0;
+    const pips = max ? Array.from({ length: Math.max(max, n) }, (_, i) => `<i class="${i < n ? (i < max ? 'on' : 'over') : ''}"></i>`).join('') : '';
+    el.innerHTML = `
+      <div class="plan-h"><h2>Plan for today</h2><button class="btn quiet" type="button" data-act="plan">Edit plan</button></div>
+      ${ruleLine}
+      <div class="plan-grid">
+        <div><span>Trades</span><b class="num ${max && n >= max ? 'warn-t' : ''}">${n} / ${max || '∞'}</b>${pips ? `<div class="pips" aria-hidden="true">${pips}</div>` : ''}</div>
+        <div><span>Allowed setups</span><p>${plan.setups && plan.setups.length ? plan.setups.map(esc).join(', ') : 'Any setup'}</p></div>
+        <div><span>Rules checked</span><b class="num">${checked} / ${rules.length}</b></div>
+      </div>
+      ${plan.note ? `<p class="plan-note">${esc(plan.note)}</p>` : ''}
+      ${rules.length ? `<ul class="checklist">${rules.map((r, i) => `<li><label for="rule-${i}"><input type="checkbox" id="rule-${i}" data-rule="${esc(r)}" ${plan.rules && plan.rules[r] ? 'checked' : ''}><span>${esc(r)}</span></label></li>`).join('')}</ul>` : ''}`;
+  }
+
+  function showPlanSheet() {
+    const d = todayStr();
+    const plan = S.plans[d] || { maxTrades: 3, setups: [], rules: {}, note: '' };
+    const setups = [...new Set([...S.settings.strategies])];
+    const rules = S.settings.rules || [];
+    openSheet('plan', `Plan for ${fmtDay(d, { weekday: 'long', month: 'short', day: 'numeric' })}`, `
+      <form id="plan-form" class="stack" novalidate>
+        <div class="f-grid"><div class="f"><label for="pl-max">Max trades today</label><input id="pl-max" class="field num" inputmode="numeric" value="${esc(plan.maxTrades || '')}" placeholder="No limit" autofocus></div>
+        <div class="f"><span class="lbl">Daily loss limit</span><p class="num" style="padding:10px 0">${M.num(S.settings.dailyLossLimit) > 0 ? money(S.settings.dailyLossLimit, false) : 'Off (set in Settings)'}</p></div></div>
+        <div class="f"><span class="lbl">Setups you'll take today</span><div class="chips">${setups.map((x) => `<button type="button" class="chip" data-plan-setup="${esc(x)}" aria-pressed="${(plan.setups || []).includes(x)}">${esc(x)}</button>`).join('')}</div><small class="hint">Leave all off to allow any setup. Trades outside this list are marked as breaking the plan.</small></div>
+        <div class="f"><span class="lbl">Rules check</span>${rules.length ? `<ul class="checklist">${rules.map((r, i) => `<li><label for="pl-rule-${i}"><input type="checkbox" id="pl-rule-${i}" data-plan-rule="${esc(r)}" ${plan.rules && plan.rules[r] ? 'checked' : ''}><span>${esc(r)}</span></label></li>`).join('')}</ul>` : '<p class="muted small">Add your trading rules in Settings.</p>'}</div>
+        <div class="f"><label for="pl-note">Bias and key levels</label><textarea id="pl-note" class="field" rows="3" placeholder="e.g. Above overnight high = long bias. Levels: 21,040 / 20,980">${esc(plan.note || '')}</textarea></div>
+      </form>`,
+      `${S.plans[d] ? '<button class="btn danger" type="button" data-act="clear-plan">Remove plan</button><span class="spacer"></span>' : ''}<button class="btn" type="button" data-act="close">Cancel</button><button class="btn primary" type="button" data-act="save-plan">Save plan</button>`);
+  }
+  function savePlanSheet() {
+    const max = parseInt($('#pl-max').value, 10);
+    const rules = {};
+    $$('[data-plan-rule]').forEach((c) => { rules[c.dataset.planRule] = c.checked; });
+    S.plans[todayStr()] = {
+      maxTrades: Number.isFinite(max) && max > 0 ? max : 0,
+      setups: $$('[data-plan-setup][aria-pressed="true"]').map((b) => b.dataset.planSetup),
+      rules, note: $('#pl-note').value.trim(), savedAt: new Date().toISOString(),
+    };
+    savePlans(); closeSheet(); render(); toast('Plan saved. Trade it, not your feelings.');
+  }
+
+  function showGate(lk) {
+    openSheet('gate', 'Done for today', `
+      <div class="gate"><svg class="icon"><use href="#i-lock"/></svg><p>${esc(lk.reason)}</p></div>
+      <p class="muted">Your rules say stop here. Close the platform and review today instead.</p>
+      <p class="muted">If you already took a trade, log it so your journal stays honest. It will be marked as breaking your plan.</p>`,
+      `<button class="btn" type="button" data-act="today-journal">Write today's journal</button><span class="spacer"></span><button class="btn danger" type="button" data-act="log-anyway">I already took it, log it</button>`);
+  }
+
+  function renderReviewForm() {
+    const el = $('#ins-review');
+    if (S.period !== 7) {
+      const past = Object.entries(S.reviews).sort((a, b) => (a[0] < b[0] ? 1 : -1)).slice(0, 8);
+      el.innerHTML = past.length ? `<div class="past-reviews"><p class="lbl-s">Your weekly rules</p><ul class="hist-list">${past.map(([wk, r]) => `<li><span class="num">${esc(fmtDay(wk, { month: 'short', day: 'numeric' }))}</span>${esc(r.rule || r.cut || r.worked || '')}</li>`).join('')}</ul></div>` : '';
+      return;
+    }
+    const wk = weekStart();
+    const r = S.reviews[wk] || {};
+    el.innerHTML = `
+      <form class="review-form" id="rv-form" novalidate>
+        <div class="f"><label for="rv-worked">What worked this week?</label><textarea id="rv-worked" class="field" rows="2" placeholder="Setups, times or habits to keep">${esc(r.worked || '')}</textarea></div>
+        <div class="f"><label for="rv-cut">What should you cut?</label><textarea id="rv-cut" class="field" rows="2" placeholder="The setup, time or behaviour that cost you">${esc(r.cut || '')}</textarea></div>
+        <div class="f"><label for="rv-rule">One rule for next week</label><input id="rv-rule" class="field" maxlength="140" placeholder="It shows on Today all next week" value="${esc(r.rule || '')}"></div>
+        <div class="btn-row"><button class="btn primary" type="button" data-act="save-review">Save review</button><span class="muted small">${r.savedAt ? `Saved ${esc(fmtStamp(r.savedAt))}` : ''}</span></div>
+      </form>`;
+  }
+  function saveReview() {
+    const r = { worked: $('#rv-worked').value.trim(), cut: $('#rv-cut').value.trim(), rule: $('#rv-rule').value.trim(), savedAt: new Date().toISOString() };
+    if (!r.worked && !r.cut && !r.rule) { toast('Answer at least one question first.'); return; }
+    S.reviews[weekStart()] = r;
+    if (!saveReviews()) { toast('Could not save. Browser storage is full.', 'warn'); return; }
+    renderInsights();
+    toast(r.rule ? 'Review saved. Your rule shows on Today next week.' : 'Review saved');
+  }
+
+  // ---------------------------------------------------------------- routing
+  const VIEWS = ['today', 'journal', 'calendar', 'insights'];
+  function render() {
+    $('#acct-name').textContent = S.settings.accountName || 'Main account';
+    $('#acct-bal').textContent = money(M.num(S.settings.startingBalance) + S.trades.reduce((a, t) => a + t.pnl, 0), false);
+    if (S.view === 'today') renderToday();
+    else if (S.view === 'journal') renderJournal();
+    else if (S.view === 'calendar') renderCalendar();
+    else if (S.view === 'insights') renderInsights();
+  }
+  function setView(v) {
+    if (!VIEWS.includes(v)) v = 'today';
+    S.view = v;
+    $$('.view').forEach((s) => s.classList.toggle('on', s.dataset.view === v));
+    $$('[data-nav]').forEach((a) => (a.dataset.nav === v ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
+    $('#pane').scrollTop = 0;
+    render();
+  }
+
+  // ---------------------------------------------------------------- sheet
+  let lastFocus = null;
+  function openSheet(name, title, body, foot) {
+    S.sheet = name;
+    $('#sheet-title').textContent = title;
+    $('#sheet-body').innerHTML = body;
+    $('#sheet-foot').innerHTML = foot || '';
+    $('#sheet-body').scrollTop = 0;
+    if (!$('#sheet').classList.contains('open')) lastFocus = document.activeElement;
+    $('#sheet').classList.add('open'); $('#sheet').setAttribute('aria-hidden', 'false'); $('#sheet').inert = false;
+    ['#pane', '.dock', '.rail'].forEach((s) => $(s).classList.add('dimmed'));
+    Glass.setSheet(true);
+    setTimeout(() => { const f = $('#sheet-body [autofocus]') || $('#sheet [data-act="close"]'); if (f) f.focus(); }, 60);
+  }
+  function closeSheet() {
+    if (!$('#sheet').classList.contains('open')) return;
+    S.sheet = null;
+    if ($('#sheet').contains(document.activeElement)) document.activeElement.blur();
+    $('#sheet').classList.remove('open'); $('#sheet').setAttribute('aria-hidden', 'true'); $('#sheet').inert = true;
+    ['#pane', '.dock', '.rail'].forEach((s) => $(s).classList.remove('dimmed'));
+    Glass.setSheet(false);
+    if (lastFocus && lastFocus.focus) lastFocus.focus();
+  }
+  /** Inline confirmation in the sheet footer (the viewer blocks window.confirm). */
+  function confirmInSheet(message, okLabel, onOk) {
+    const foot = $('#sheet-foot');
+    const prev = foot.innerHTML;
+    foot.innerHTML = `<span class="confirm-msg">${esc(message)}</span><button class="btn" type="button" id="cf-cancel">Cancel</button><button class="btn danger-solid" type="button" id="cf-ok">${esc(okLabel)}</button>`;
+    $('#cf-cancel').onclick = () => { foot.innerHTML = prev; };
+    $('#cf-ok').onclick = onOk;
+    $('#cf-cancel').focus();
+  }
+
+  let toastTimer;
+  function toast(msg, tone) {
+    const el = $('#toast');
+    el.textContent = msg;
+    el.className = `toast show${tone ? ` ${tone}` : ''}`;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), tone === 'warn' ? 5200 : 2800);
+  }
+
+  function download(name, content, type) {
+    const url = URL.createObjectURL(new Blob([content], { type }));
+    const a = document.createElement('a');
+    a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  }
+
+  // ---------------------------------------------------------------- trade detail
+  function findTrade(id) { return S.trades.find((t) => String(t.id) === String(id)); }
+
+  function showTrade(id) {
+    const t = findTrade(id); if (!t) return;
+    const pts = M.pointDiff(t.direction, t.entry, t.exit);
+    const stop = t.riskMode === 'price' && Number.isFinite(t.riskValue) ? t.riskValue.toFixed(2) : '—';
+    openSheet('trade', `${t.ticker} · ${sideLabel(t.direction)}`, `
+      <div><p class="muted">${esc(fmtDay(t.date, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }))} at ${esc(t.time)}</p>
+      <div class="big-pl ${cls(t.pnl)}">${money(t.pnl)}</div><p class="num muted">${fR(t.rMultiple)}${t.riskDollars ? ` · risked ${money(t.riskDollars, false)}` : ''}</p></div>
+      <div class="chips"><span class="chip static">${esc(t.setup)}</span><span class="chip static">${esc(t.emotion)}</span>${t.planStatus ? `<span class="chip static${t.planStatus === 'broke' ? ' bad' : ''}">${t.planStatus === 'broke' ? 'Broke plan' : 'Followed plan'}</span>` : ''}${(t.mistakes || []).map((m) => `<span class="chip static bad">${esc(m)}</span>`).join('')}</div>
+      <div class="dl">
+        <div><span>Entry</span><b>${M.num(t.entry).toFixed(2)}</b></div><div><span>Exit</span><b>${M.num(t.exit).toFixed(2)}</b></div><div><span>Stop</span><b>${stop}</b></div>
+        <div><span>Size</span><b>${esc(t.units)}${t.multiplier > 1 ? ` × ${esc(t.multiplier)}` : ''}</b></div><div><span>Points</span><b>${pts >= 0 ? '+' : ''}${r2(pts)}</b></div><div><span>Fees</span><b>${money(M.num(t.fees), false)}</b></div>
+        <div><span>Hold</span><b>${Number.isFinite(t.holdMinutes) ? `${t.holdMinutes}m` : '—'}</b></div><div><span>Type</span><b>${esc((t.assetClass || 'STOCK').toLowerCase())}</b></div>
+      </div>
+      ${t.notes ? `<div><p class="lbl-s">Notes</p><p class="note">${esc(t.notes)}</p></div>` : ''}
+      ${t.screenshot ? `<div><p class="lbl-s">Chart</p><button type="button" class="shot-full" data-act="zoom" aria-label="Enlarge chart screenshot"><img src="${esc(t.screenshot)}" alt="Chart screenshot for this ${esc(t.ticker)} trade"></button></div>` : ''}
+      ${t.createdAt || (t.history && t.history.length) ? `<div><p class="lbl-s">History${t.history && t.history.length ? ` · edited ${plural(t.history.length, 'time')}` : ''}</p><ul class="hist-list">
+        ${t.createdAt ? `<li><span class="num">${esc(fmtStamp(t.createdAt))}</span>Logged</li>` : ''}
+        ${(t.history || []).map((h) => `<li><span class="num">${esc(fmtStamp(h.at))}</span>${h.changes.map((c) => esc(describeChange(c))).join(' · ')}</li>`).join('')}
+      </ul></div>` : ''}`,
+      `<button class="btn danger" type="button" data-act="delete" data-id="${esc(t.id)}">Delete</button><span class="spacer"></span><button class="btn" type="button" data-act="duplicate" data-id="${esc(t.id)}">Duplicate</button><button class="btn primary" type="button" data-act="edit" data-id="${esc(t.id)}">Edit</button>`);
+  }
+
+  // ---------------------------------------------------------------- log / edit form
+  const form = { side: 'LONG', asset: 'STOCK', assetAuto: false, mood: 'Focused', mistakes: new Set(), shot: null, riskMode: 'price' };
+
+  function showLog(trade, opts = {}) {
+    const editing = !!trade && !opts.duplicate;
+    form.side = trade ? trade.direction : 'LONG';
+    form.asset = trade ? trade.assetClass || (trade.multiplier > 1 ? 'FUTURES' : 'STOCK') : 'STOCK';
+    form.assetAuto = false;
+    form.mood = trade ? trade.emotion : 'Focused';
+    form.mistakes = new Set(trade && !opts.duplicate ? trade.mistakes || [] : []);
+    form.shot = trade && !opts.duplicate ? trade.screenshot || null : null;
+    form.riskMode = trade && trade.riskMode ? trade.riskMode : 'price';
+    form.plan = editing ? trade.planStatus || null : opts.forceBroke ? 'broke' : null;
+    form.planTouched = editing ? !!trade.planStatus : !!opts.forceBroke;
+    form.forceBroke = !!opts.forceBroke;
+    form.editingId = editing ? trade.id : null;
+    form.touched = new Set();
+    const now = new Date();
+    const v = (x) => (x === null || x === undefined || Number.isNaN(x) ? '' : esc(x));
+    const date = editing ? trade.date : opts.date || todayStr();
+    const time = trade ? trade.time : `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+    const mult = trade && trade.multiplier > 1 ? trade.multiplier : S.settings.defaultMultiplier;
+    const setups = [...new Set([...S.settings.strategies, ...S.trades.map((t) => t.setup)])].filter(Boolean);
+    const moods = [...new Set([...MOODS, form.mood])];
+    const tags = [...new Set([...S.settings.mistakeTags, ...form.mistakes])];
+
+    openSheet('log', editing ? `Edit ${trade.ticker} trade` : opts.duplicate ? `Duplicate ${trade.ticker} trade` : 'Log trade', `
+      <form id="log-form" class="stack" novalidate>
+        <input type="hidden" id="lf-id" value="${editing ? esc(trade.id) : ''}">
+        ${trade ? '' : `<div class="f quick"><label for="lf-quick">Quick entry</label><input id="lf-quick" class="field num" autocomplete="off" spellcheck="false" placeholder="NQ short 21040 21010 2 stop 21050" autofocus><small class="hint" id="lf-quick-hint">Type the whole trade on one line and press Enter, or use the fields below.</small></div>`}
+        <div class="f-grid">
+          <div class="f"><label for="lf-sym">Symbol</label><input id="lf-sym" class="field num upper" autocomplete="off" placeholder="NQ" value="${trade ? esc(trade.ticker) : ''}"></div>
+          <div class="f"><span class="lbl" id="lf-side-l">Side</span><div class="seg full" role="group" aria-labelledby="lf-side-l"><button type="button" data-side="LONG" aria-pressed="${form.side === 'LONG'}">Long</button><button type="button" data-side="SHORT" aria-pressed="${form.side === 'SHORT'}">Short</button></div></div>
+        </div>
+        <div class="f-grid three">
+          <div class="f"><label for="lf-entry">Entry</label><input id="lf-entry" class="field num" inputmode="decimal" placeholder="0.00" value="${trade ? v(trade.entry) : ''}" ${trade ? 'autofocus' : ''}></div>
+          <div class="f"><label for="lf-exit">Exit</label><input id="lf-exit" class="field num" inputmode="decimal" placeholder="0.00" value="${trade ? v(trade.exit) : ''}"></div>
+          <div class="f"><label for="lf-size">Size</label><input id="lf-size" class="field num" inputmode="decimal" placeholder="100" value="${trade ? v(trade.units) : ''}"></div>
+        </div>
+        <div class="preview"><div><span>Estimated P&amp;L</span><small id="lf-hint"></small></div><b id="lf-prev">$0.00</b></div>
+        <div class="f"><span class="lbl" id="lf-plan-l">Plan</span>
+          <div class="seg full" role="group" aria-labelledby="lf-plan-l"><button type="button" data-plan="followed" aria-pressed="false">Followed plan</button><button type="button" data-plan="broke" aria-pressed="false">Broke plan</button></div>
+          <small class="hint" id="lf-plan-hint"></small></div>
+        <details class="more" id="lf-more" ${editing ? 'open' : ''}><summary><svg class="icon"><use href="#i-chev"/></svg>More details</summary>
+          <div>
+            <div class="f"><span class="lbl" id="lf-type-l">Type</span>
+              <div class="seg full" role="group" aria-labelledby="lf-type-l">
+                <button type="button" data-asset="STOCK" aria-pressed="${form.asset === 'STOCK'}">Stock / ETF</button>
+                <button type="button" data-asset="FUTURES" aria-pressed="${form.asset === 'FUTURES'}">Futures</button>
+                <button type="button" data-asset="OPTIONS" aria-pressed="${form.asset === 'OPTIONS'}">Options ×100</button>
+              </div>
+            </div>
+            <div class="f-grid">
+              <div class="f" id="lf-mult-f"><label for="lf-mult">$ per point</label><input id="lf-mult" class="field num" inputmode="decimal" value="${esc(mult)}"></div>
+              <div class="f"><label for="lf-riskmode">Risk input</label><select id="lf-riskmode" class="field">${Object.entries(RISK_LABEL).map(([k, l]) => `<option value="${k}"${k === form.riskMode ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
+              <div class="f"><label for="lf-risk" id="lf-risk-l">${RISK_LABEL[form.riskMode]}</label><input id="lf-risk" class="field num" inputmode="decimal" placeholder="Optional" value="${trade ? v(trade.riskValue) : ''}"></div>
+              <div class="f"><label for="lf-fees">Fees</label><input id="lf-fees" class="field num" inputmode="decimal" value="${trade ? v(trade.fees) : esc(S.settings.defaultFees || 0)}"></div>
+              <div class="f"><label for="lf-hold">Hold (min)</label><input id="lf-hold" class="field num" inputmode="numeric" placeholder="15" value="${trade ? v(trade.holdMinutes) : ''}"></div>
+              <div class="f"><label for="lf-setup">Setup</label><input id="lf-setup" class="field" list="lf-setups" placeholder="Choose or type" value="${esc(trade ? trade.setup : setups[0] || '')}"><datalist id="lf-setups">${setups.map((s) => `<option value="${esc(s)}"></option>`).join('')}</datalist></div>
+              <div class="f"><label for="lf-date">Date</label><input id="lf-date" class="field num" type="date" value="${esc(date)}"></div>
+              <div class="f"><label for="lf-time">Time</label><input id="lf-time" class="field num" type="time" value="${esc(time)}"></div>
+            </div>
+            <div class="f"><span class="lbl">Mindset</span><div class="chips">${moods.map((m) => `<button type="button" class="chip" data-mood="${esc(m)}" aria-pressed="${m === form.mood}">${esc(m)}</button>`).join('')}</div></div>
+            <div class="f"><span class="lbl">Mistakes</span><div class="chips">${tags.map((m) => `<button type="button" class="chip bad" data-mistake="${esc(m)}" aria-pressed="${form.mistakes.has(m)}">${esc(m)}</button>`).join('')}</div></div>
+            <div class="f"><span class="lbl">Chart screenshot</span>
+              <div class="shot-row">
+                <label class="drop" id="lf-drop" for="lf-shot"><svg class="icon"><use href="#i-image"/></svg><span id="lf-shot-name">Drop, paste or choose an image</span></label>
+                <input type="file" id="lf-shot" accept="image/*" hidden>
+                <div class="shot-thumb" id="lf-thumb" ${form.shot ? '' : 'hidden'}><img id="lf-thumb-img" src="${form.shot ? esc(form.shot) : ''}" alt="Attached chart screenshot"><button type="button" data-act="remove-shot" aria-label="Remove screenshot"><svg class="icon"><use href="#i-close"/></svg></button></div>
+              </div>
+            </div>
+            <div class="f"><label for="lf-notes">Notes</label><textarea id="lf-notes" class="field" rows="3" placeholder="Why you took it, what you'd repeat">${trade && !opts.duplicate ? esc(trade.notes || '') : ''}</textarea></div>
+          </div>
+        </details>
+        <p class="err" id="lf-err" role="alert" hidden></p>
+        <button type="submit" hidden></button>
+      </form>`,
+      `<button class="btn" type="button" data-act="close">Cancel</button><button class="btn primary" type="button" data-act="save">${editing ? 'Update trade' : 'Save trade'}</button>`);
+
+    const f = $('#log-form');
+    f.addEventListener('input', (e) => {
+      if (e.target.id === 'lf-quick') { applyQuick(); return; }
+      if (e.target.id) form.touched.add(e.target.id);
+      if (e.target.id === 'lf-sym') { autoAsset(); applyPrefs(); }
+      preview(); syncPlan();
+    });
+    f.addEventListener('submit', (e) => { e.preventDefault(); saveTrade(); });
+    $('#lf-riskmode').addEventListener('change', (e) => { form.riskMode = e.target.value; $('#lf-risk-l').textContent = RISK_LABEL[form.riskMode]; preview(); });
+    $('#lf-shot').addEventListener('change', (e) => attachImage(e.target.files[0]));
+    const drop = $('#lf-drop');
+    ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); }));
+    ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
+    drop.addEventListener('drop', (e) => { const file = e.dataTransfer.files[0]; if (file) attachImage(file); });
+    syncAsset();
+    preview();
+    syncPlan();
+  }
+
+  // ---------- release 2: plan status, quick entry, per-symbol memory ----------
+  function syncPlan() {
+    const date = $('#lf-date').value || todayStr();
+    const sug = suggestPlan(date, $('#lf-setup').value.trim(), form.editingId);
+    if (!form.planTouched) form.plan = sug.status;
+    $$('[data-plan]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.plan === form.plan));
+    $('#lf-plan-hint').textContent = form.forceBroke ? 'Logged after you were done for the day.' : form.planTouched ? (sug.status && sug.status !== form.plan ? `Suggestion was "${sug.status === 'broke' ? 'Broke plan' : 'Followed plan'}": ${sug.why}` : '') : sug.why;
+  }
+
+  /** "NQ short 21040 21010 2 stop 21050 fees 4.12" -> fields. Order of numbers: entry, exit, size. */
+  function parseQuick(text) {
+    const toks = String(text).trim().split(/\s+/).filter(Boolean);
+    if (!toks.length) return null;
+    const out = { sym: toks[0].toUpperCase() };
+    const nums = [];
+    for (let i = 1; i < toks.length; i++) {
+      const t = toks[i].toLowerCase();
+      if (/^(long|l|buy|b|bot)$/.test(t)) out.side = 'LONG';
+      else if (/^(short|s|sell|sh|sld)$/.test(t)) out.side = 'SHORT';
+      else if (/^(stop|sl|stp)$/.test(t) && toks[i + 1]) out.stop = num(toks[++i]);
+      else if (/^(fee|fees|comm)$/.test(t) && toks[i + 1]) out.fees = num(toks[++i]);
+      else if (/^x\d/.test(t)) out.size = num(t.slice(1));
+      else if (Number.isFinite(num(t))) nums.push(num(t));
+    }
+    if (nums.length > 0) out.entry = nums[0];
+    if (nums.length > 1) out.exit = nums[1];
+    if (nums.length > 2 && out.size === undefined) out.size = nums[2];
+    return out;
+  }
+  function applyQuick() {
+    const q = parseQuick($('#lf-quick').value);
+    const hint = $('#lf-quick-hint');
+    if (!q) { hint.textContent = 'Type the whole trade on one line and press Enter, or use the fields below.'; return; }
+    $('#lf-sym').value = q.sym;
+    if (q.side) { form.side = q.side; $$('[data-side]').forEach((x) => x.setAttribute('aria-pressed', x.dataset.side === q.side)); }
+    $('#lf-entry').value = q.entry ?? '';
+    $('#lf-exit').value = q.exit ?? '';
+    if (q.size !== undefined) { $('#lf-size').value = q.size; form.touched.add('lf-size'); } else if (!form.touched.has('lf-size')) $('#lf-size').value = '';
+    if (Number.isFinite(q.stop)) { form.riskMode = 'price'; $('#lf-riskmode').value = 'price'; $('#lf-risk-l').textContent = RISK_LABEL.price; $('#lf-risk').value = q.stop; }
+    if (Number.isFinite(q.fees)) $('#lf-fees').value = q.fees;
+    autoAsset(); applyPrefs(); preview(); syncPlan();
+    const parts = [q.sym, q.side ? sideLabel(q.side) : 'side?', q.entry ?? 'entry?', q.exit ?? 'exit?', `size ${$('#lf-size').value || '?'}`];
+    if (Number.isFinite(q.stop)) parts.push(`stop ${q.stop}`);
+    hint.textContent = `Read as: ${parts.join(' · ')}`;
+  }
+  /** Re-use the last size, setup and contract settings for a symbol you've traded before. */
+  function applyPrefs() {
+    if (form.editingId) return;
+    const sym = $('#lf-sym').value.trim().toUpperCase();
+    const pref = S.prefs[sym];
+    if (!pref) return;
+    const used = [];
+    if (!form.touched.has('lf-size') && !$('#lf-size').value && pref.units) { $('#lf-size').value = pref.units; used.push('size'); }
+    if (!form.touched.has('lf-setup') && pref.setup) { $('#lf-setup').value = pref.setup; used.push('setup'); }
+    if (pref.asset && !form.assetAuto && form.asset !== pref.asset) { form.asset = pref.asset; syncAsset(); }
+    if (pref.asset === 'FUTURES' && pref.multiplier && !form.touched.has('lf-mult')) $('#lf-mult').value = pref.multiplier;
+    if (used.length) $('#lf-hint').textContent = `${$('#lf-hint').textContent ? `${$('#lf-hint').textContent} · ` : ''}Using your last ${sym} ${used.join(' and ')}`;
+  }
+
+  const TRACKED = [['ticker', 'Symbol'], ['direction', 'Side'], ['date', 'Date'], ['time', 'Time'], ['entry', 'Entry'], ['exit', 'Exit'], ['units', 'Size'],
+    ['multiplier', '$/point'], ['fees', 'Fees'], ['riskValue', 'Stop/risk'], ['holdMinutes', 'Hold'], ['setup', 'Setup'], ['emotion', 'Mindset'],
+    ['mistakes', 'Mistakes'], ['planStatus', 'Plan'], ['notes', 'Notes'], ['screenshot', 'Screenshot'], ['pnl', 'P&L']];
+  function diffTrade(a, b) {
+    const out = [];
+    for (const [k, label] of TRACKED) {
+      let x = a[k], y = b[k];
+      if (k === 'mistakes') { x = (x || []).join(', '); y = (y || []).join(', '); }
+      if (k === 'screenshot') { x = x ? 'attached' : 'none'; y = y ? 'attached' : 'none'; }
+      if (String(x ?? '') !== String(y ?? '')) out.push({ field: k, label, from: x ?? '', to: y ?? '' });
+    }
+    return out;
+  }
+  function describeChange(c) {
+    if (c.field === 'notes') return 'Notes edited';
+    if (c.field === 'pnl') return `P&L ${money(+c.from || 0)} → ${money(+c.to || 0)}`;
+    if (c.field === 'planStatus') return `Plan ${c.from || 'unset'} → ${c.to || 'unset'}`;
+    return `${c.label} ${c.from === '' ? '—' : c.from} → ${c.to === '' ? '—' : c.to}`;
+  }
+
+  /** Typing a known futures root (NQ, MES, CLZ5...) switches the form to futures with the right $/point. */
+  function autoAsset() {
+    const sym = $('#lf-sym').value.trim();
+    const root = Csv.futuresRoot(sym);
+    if (root && (form.asset !== 'FUTURES' || form.assetAuto)) {
+      form.asset = 'FUTURES'; form.assetAuto = true;
+      $('#lf-mult').value = Csv.FUTURES_POINT_VALUE[root];
+      syncAsset();
+    } else if (!root && form.assetAuto) {
+      form.asset = 'STOCK'; form.assetAuto = false; syncAsset();
+    }
+  }
+  function syncAsset() {
+    $$('[data-asset]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.asset === form.asset));
+    $('#lf-mult-f').hidden = form.asset !== 'FUTURES';
+  }
+  function multiplier() {
+    if (form.asset === 'OPTIONS') return 100;
+    if (form.asset === 'FUTURES') { const m = num($('#lf-mult').value); return m > 0 ? m : 1; }
+    return 1;
+  }
+  function draft() {
+    return { direction: form.side, entry: num($('#lf-entry').value), exit: num($('#lf-exit').value), units: num($('#lf-size').value), multiplier: multiplier(), fees: num($('#lf-fees').value) || 0 };
+  }
+  function riskFor(base, net) {
+    const rv = num($('#lf-risk').value);
+    const risk = M.computeRisk(form.riskMode, rv, base);
+    let r = M.computeR(net, risk);
+    if (form.riskMode === 'rr' && risk) r = r2(Math.sign(net || 1) * Math.abs(rv));
+    return { risk, r, rv };
+  }
+  function preview() {
+    const base = draft(); const el = $('#lf-prev'); const hint = $('#lf-hint');
+    hint.textContent = form.asset === 'FUTURES' ? `Futures · $${multiplier()} per point` : form.asset === 'OPTIONS' ? 'Options · ×100 per contract' : '';
+    if (![base.entry, base.exit, base.units].every((x) => x > 0)) { el.textContent = '$0.00'; el.className = 'num'; return; }
+    const net = M.netPnl(base);
+    const { r } = riskFor(base, net);
+    el.textContent = `${money(net)}${Number.isFinite(r) ? `  ·  ${fR(r)}` : ''}`;
+    el.className = `num ${cls(net)}`;
+  }
+
+  function compressImage(file) {
+    return new Promise((resolve, reject) => {
+      if (!file || !/^image\//.test(file.type)) { reject(new Error('Choose an image file.')); return; }
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Could not read that image.'));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('That image format is not supported.'));
+        img.onload = () => {
+          const scale = Math.min(1, 1400 / img.width);
+          const c = document.createElement('canvas');
+          c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+          const ctx = c.getContext('2d'); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, c.width, c.height);
+          ctx.drawImage(img, 0, 0, c.width, c.height);
+          resolve(c.toDataURL('image/jpeg', 0.82));
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+  async function attachImage(file) {
+    try {
+      form.shot = await compressImage(file);
+      $('#lf-thumb-img').src = form.shot; $('#lf-thumb').hidden = false;
+      $('#lf-shot-name').textContent = file.name || 'Pasted image';
+    } catch (e) { toast(e.message, 'warn'); }
+  }
+
+  function saveTrade() {
+    const base = draft();
+    const sym = $('#lf-sym').value.trim().toUpperCase();
+    const err = $('#lf-err');
+    const fail = (m, sel) => { err.textContent = m; err.hidden = false; const el = $(sel); if (el.closest('details')) el.closest('details').open = true; el.focus(); };
+    if (!sym) return fail('Add a symbol.', '#lf-sym');
+    if (!(base.entry > 0)) return fail('Entry price must be above 0.', '#lf-entry');
+    if (!(base.exit > 0)) return fail('Exit price must be above 0.', '#lf-exit');
+    if (!(base.units > 0)) return fail('Size must be above 0.', '#lf-size');
+    const date = $('#lf-date').value || todayStr();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return fail('Choose a valid date.', '#lf-date');
+    const net = M.netPnl(base);
+    const { risk, r, rv } = riskFor(base, net);
+    const hold = num($('#lf-hold').value);
+    const id = $('#lf-id').value;
+    const existing = id ? findTrade(id) : null;
+    const setup = $('#lf-setup').value.trim() || 'Unspecified';
+
+    const trade = {
+      ...(existing || {}),
+      id: existing ? existing.id : `t-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      date, time: $('#lf-time').value || '09:30', ticker: sym, direction: form.side, assetClass: form.asset,
+      entry: base.entry, exit: base.exit, units: base.units, multiplier: base.multiplier, fees: base.fees, pnl: net,
+      riskMode: risk ? form.riskMode : null, riskValue: risk ? rv : null, riskDollars: risk ? risk.dollarRisk : null, rMultiple: r,
+      holdMinutes: Number.isFinite(hold) && hold >= 0 ? hold : null,
+      setup, emotion: form.mood, mistakes: [...form.mistakes], notes: $('#lf-notes').value.trim(), screenshot: form.shot,
+      planStatus: form.plan || null,
+    };
+    const stamp = new Date().toISOString();
+    if (existing) {
+      const changes = diffTrade(existing, trade);
+      trade.history = [...(existing.history || []), ...(changes.length ? [{ at: stamp, changes }] : [])].slice(-30);
+      trade.createdAt = existing.createdAt || null;
+    } else {
+      trade.createdAt = stamp;
+      trade.history = [];
+    }
+
+    const prev = S.trades;
+    S.trades = existing ? S.trades.map((t) => (t.id === existing.id ? trade : t)) : [trade, ...S.trades];
+    if (!persistTrades()) {
+      if (!trade.screenshot) { S.trades = prev; return; }
+      trade.screenshot = null;
+      S.trades = existing ? prev.map((t) => (t.id === existing.id ? trade : t)) : [trade, ...prev];
+      if (!persistTrades()) { S.trades = prev; return; }
+      toast('Saved without the screenshot because browser storage is full.', 'warn');
+    } else {
+      toast(`${existing ? 'Updated' : 'Saved'} ${sym} ${sideLabel(form.side).toLowerCase()} · ${money(net)}`);
+    }
+    if (!S.settings.strategies.includes(setup) && setup !== 'Unspecified') { S.settings.strategies = [...S.settings.strategies, setup]; persistSettings(); }
+    S.prefs[sym] = { units: base.units, setup, asset: form.asset, multiplier: base.multiplier };
+    savePrefs();
+    closeSheet();
+    render();
+    afterSave(trade);
+  }
+
+  function afterSave(trade) {
+    if (trade.date !== todayStr()) return;
+    const lk = lockState();
+    if (lk.locked) setTimeout(() => toast(`Done for today. ${lk.reason}`, 'warn'), 400);
+  }
+
+  // ---------------------------------------------------------------- day sheet
+  function showDay(d) {
+    const list = sorted(S.trades.filter((t) => t.date === d));
+    const s = summary(list);
+    openSheet('day', fmtDay(d, { weekday: 'long', month: 'long', day: 'numeric' }), `
+      <div><div class="big-pl ${cls(s.net)}">${money(s.net)}</div><p class="muted">${list.length ? `${plural(s.count, 'trade')} · ${s.wins} won, ${s.losses} lost · fees ${money(s.fees, false)}` : 'No trades on this day'}</p></div>
+      ${list.length ? `<div class="rows">${list.map((t) => tradeRow(t)).join('')}</div>` : ''}
+      <div class="f"><label for="day-note">Daily journal</label><textarea id="day-note" class="field" rows="6" placeholder="Market context, your plan, what to repeat, what to fix">${esc(S.dayNotes[d] || '')}</textarea></div>`,
+      `<button class="btn" type="button" data-act="log-on-day" data-day="${d}">Log trade on this day</button><span class="spacer"></span><button class="btn primary" type="button" data-act="save-day" data-day="${d}">Save entry</button>`);
+  }
+
+  // ---------------------------------------------------------------- settings
+  function showSettings() {
+    const s = S.settings;
+    const pill = (name, attr) => `<span class="chip static removable">${esc(name)}<button type="button" ${attr}="${esc(name)}" aria-label="Remove ${esc(name)}"><svg class="icon"><use href="#i-close"/></svg></button></span>`;
+    openSheet('settings', 'Settings', `
+      <form id="settings-form" class="stack" novalidate>
+        <div class="f-grid">
+          <div class="f"><label for="st-name">Account name</label><input id="st-name" class="field" maxlength="40" value="${esc(s.accountName)}"></div>
+          <div class="f"><label for="st-bal">Starting balance</label><input id="st-bal" class="field num" inputmode="decimal" value="${esc(s.startingBalance)}"></div>
+          <div class="f"><label for="st-limit">Daily loss limit</label><input id="st-limit" class="field num" inputmode="decimal" value="${esc(s.dailyLossLimit)}"></div>
+          <div class="f"><label for="st-fees">Default fees per trade</label><input id="st-fees" class="field num" inputmode="decimal" value="${esc(s.defaultFees)}"></div>
+          <div class="f"><label for="st-mult">Default futures $/point</label><input id="st-mult" class="field num" inputmode="decimal" value="${esc(s.defaultMultiplier)}"></div>
+        </div>
+        <div class="f"><span class="lbl">Playbook setups</span><div class="chips" id="st-setups">${s.strategies.map((x) => pill(x, 'data-rm-setup')).join('')}</div>
+          <div class="add-row"><input id="st-new-setup" class="field" placeholder="Add a setup" maxlength="40" aria-label="New setup"><button class="btn" type="button" data-act="add-setup">Add</button></div></div>
+        <div class="f"><span class="lbl">Trading rules (your daily checklist)</span><div class="chips" id="st-rules">${(s.rules || []).map((x) => pill(x, 'data-rm-rule')).join('')}</div>
+          <div class="add-row"><input id="st-new-rule" class="field" placeholder="Add a rule" maxlength="80" aria-label="New trading rule"><button class="btn" type="button" data-act="add-rule">Add</button></div></div>
+        <div class="f"><span class="lbl">Mistake tags</span><div class="chips" id="st-mistakes">${s.mistakeTags.map((x) => pill(x, 'data-rm-mistake')).join('')}</div>
+          <div class="add-row"><input id="st-new-mistake" class="field" placeholder="Add a mistake tag" maxlength="30" aria-label="New mistake tag"><button class="btn" type="button" data-act="add-mistake">Add</button></div></div>
+      </form>
+      <div class="rule"></div>
+      <div class="f"><span class="lbl">Your data</span>
+        <p class="muted small">Everything is stored in this browser only. Export a backup regularly.</p>
+        <div class="btn-row">
+          <button class="btn" type="button" data-act="backup">Export backup</button>
+          <button class="btn" type="button" data-act="restore">Restore backup</button>
+          <input type="file" id="backup-input" accept=".json,application/json" hidden>
+          <button class="btn" type="button" data-act="demo">Load sample trades</button>
+          <button class="btn danger" type="button" data-act="wipe">Delete all trades</button>
+        </div>
+        <p class="muted small" id="st-usage"></p>
+        <p class="muted small">Prefer the previous layout? <a href="classic/" class="link">Open the classic version</a>. It uses the same saved data.</p>
+      </div>`,
+      `<button class="btn" type="button" data-act="close">Cancel</button><button class="btn primary" type="button" data-act="save-settings">Save settings</button>`);
+    let bytes = 0;
+    try { Object.keys(localStorage).filter((k) => k.startsWith('zenith')).forEach((k) => { bytes += (localStorage.getItem(k) || '').length * 2; }); } catch (e) { /* storage blocked */ }
+    $('#st-usage').textContent = `${plural(S.trades.length, 'trade')} stored · about ${(bytes / 1048576).toFixed(2)} MB used of the ~5 MB browsers allow.`;
+    $('#backup-input').addEventListener('change', (e) => { restoreBackup(e.target.files[0]); e.target.value = ''; });
+    [['#st-new-setup', 'strategies'], ['#st-new-mistake', 'mistakeTags'], ['#st-new-rule', 'rules']].forEach(([sel, key]) => $(sel).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addTag(key, sel); } }));
+  }
+  function addTag(key, sel) {
+    const input = $(sel); const v = input.value.trim(); if (!v) return;
+    const cur = S.settings[key] || [];
+    if (!cur.includes(v)) S.settings[key] = [...cur, v];
+    persistSettings(); input.value = '';
+    const scroll = $('#sheet-body').scrollTop; showSettings(); $('#sheet-body').scrollTop = scroll;
+  }
+  function saveSettings() {
+    const s = S.settings;
+    s.accountName = $('#st-name').value.trim() || 'Main account';
+    s.startingBalance = Math.max(0, num($('#st-bal').value) || 0);
+    s.dailyLossLimit = Math.max(0, num($('#st-limit').value) || 0);
+    s.defaultFees = Math.max(0, num($('#st-fees').value) || 0);
+    s.defaultMultiplier = Math.max(0, num($('#st-mult').value) || 1);
+    persistSettings(); closeSheet(); render(); toast('Settings saved');
+  }
+  function restoreBackup(file) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      let data;
+      try { data = Store.parseBackup(reader.result); } catch (e) { toast(`Restore failed: ${e.message}`, 'warn'); return; }
+      confirmInSheet(`Replace ${plural(S.trades.length, 'trade')} with ${plural(data.trades.length, 'trade')} from the backup?`, 'Restore', () => {
+        S.trades = data.trades; S.settings = { ...Store.DEFAULT_SETTINGS, ...data.settings }; S.dayNotes = data.dayNotes;
+        S.plans = data.plans; S.reviews = data.reviews; S.prefs = data.prefs;
+        persistTrades(); persistSettings(); Store.saveDayNotes(S.dayNotes); savePlans(); saveReviews(); savePrefs();
+        closeSheet(); render(); toast(`Backup restored · ${plural(data.trades.length, 'trade')}`);
+      });
+    };
+    reader.readAsText(file);
+  }
+
+  // ---------------------------------------------------------------- CSV
+  const IMPORT_HELP = [
+    'Zenith recognises Tradovate, NinjaTrader and fill-by-fill broker files, and falls back to one row per trade.',
+    'Use the Performance report export, which has one row per round trip with buy and sell prices.',
+    'Export the Trades list from Trade Performance. Commission and entry and exit times are read too.',
+    'Export the account statement. Zenith finds the trade history section and joins partial fills into trades.',
+    'Use a Trades report or Flex query with Symbol, Date/Time, Quantity, T. Price and Comm/Fee.',
+    'Export your filled orders. Cancelled and unfilled orders are skipped.',
+    'One row per execution: symbol, time, side or signed quantity, quantity and price. Partial fills are joined into trades.',
+    'One row per finished trade: symbol, entry, exit and size, or a P&L column. Zenith\'s own export uses this layout.',
+  ];
+  const imp = { text: null, name: '', result: null, fresh: [] };
+  function showImport() {
+    imp.text = null; imp.result = null; imp.fresh = [];
+    openSheet('import', 'Import trades', `
+      <div class="f"><label for="im-format">File type</label><select id="im-format" class="field">${Csv.FORMATS.map((f, i) => `<option value="${i}">${esc(f.label)}</option>`).join('')}</select><small class="hint" id="im-help">${esc(IMPORT_HELP[0])}</small></div>
+      <div class="f"><span class="lbl">CSV file</span><label class="drop" for="im-file" id="im-drop"><svg class="icon"><use href="#i-up"/></svg><span id="im-name">Choose or drop a .csv file</span></label><input type="file" id="im-file" accept=".csv,text/csv,text/plain" hidden></div>
+      <div id="im-result" class="stack"></div>`,
+      `<button class="btn" type="button" data-act="close">Cancel</button><button class="btn primary" type="button" data-act="do-import" id="im-go" disabled>Import</button>`);
+    $('#im-format').addEventListener('change', (e) => { $('#im-help').textContent = IMPORT_HELP[+e.target.value] || ''; parseImport(); });
+    $('#im-file').addEventListener('change', (e) => readImport(e.target.files[0]));
+    const drop = $('#im-drop');
+    ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); }));
+    ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
+    drop.addEventListener('drop', (e) => { const f = e.dataTransfer.files[0]; if (f) readImport(f); });
+  }
+  function readImport(file) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => { imp.text = reader.result; imp.name = file.name; $('#im-name').textContent = file.name; parseImport(); };
+    reader.readAsText(file);
+  }
+  const tradeSig = (t) => [t.date, t.time, t.ticker, t.direction, t.entry, t.exit, t.units].join('|');
+  function parseImport() {
+    if (!imp.text) return;
+    const fmt = Csv.FORMATS[+$('#im-format').value] || Csv.FORMATS[0];
+    const res = Csv.importTrades(imp.text, { format: fmt.id });
+    const have = new Set(S.trades.map(tradeSig));
+    imp.fresh = res.trades.filter((t) => !have.has(tradeSig(t)));
+    imp.result = res;
+    const dupes = res.trades.length - imp.fresh.length;
+    const notes = [];
+    if (dupes) notes.push(`${plural(dupes, 'trade')} already in your journal will be skipped.`);
+    if (res.skipped) notes.push(`${plural(res.skipped, 'row')} couldn't be read${res.errors[0] ? `, for example: ${res.errors[0]}` : '.'}`);
+    if (res.open && res.open.length) notes.push(`Still open at the end of the file, not imported: ${res.open.map((o) => `${o.symbol} ${o.qty > 0 ? '+' : ''}${o.qty}`).join(', ')}.`);
+    const net = r2(imp.fresh.reduce((a, t) => a + t.pnl, 0));
+    $('#im-result').innerHTML = res.trades.length ? `
+      <div class="preview"><div><span>Read as a ${esc(Csv.FORMAT_NAMES[res.format] || res.format)} file</span><small>${plural(imp.fresh.length, 'new trade')}</small></div><b class="num ${cls(net)}">${money(net)}</b></div>
+      ${notes.length ? `<ul class="notes">${notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}
+      <div class="rows">${imp.fresh.slice(0, 6).map((t) => tradeRow(t, true)).join('')}</div>
+      ${imp.fresh.length > 6 ? `<p class="muted small">and ${plural(imp.fresh.length - 6, 'more trade')}</p>` : ''}`
+      : `<p class="err">No trades found. ${esc(res.errors[0] || 'Try choosing the file type above.')}</p>${notes.length ? `<ul class="notes">${notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}`;
+    $$('#im-result .row').forEach((r) => r.removeAttribute('data-trade'));
+    const go = $('#im-go');
+    go.disabled = !imp.fresh.length;
+    go.textContent = imp.fresh.length ? `Import ${plural(imp.fresh.length, 'trade')}` : 'Import';
+  }
+  function mergeImported(trades, skipped = 0) {
+    const have = new Set(S.trades.map(tradeSig));
+    const stamp = new Date().toISOString();
+    const fresh = trades.filter((t) => !have.has(tradeSig(t))).map((t) => ({ ...t, createdAt: stamp, history: [], notes: t.notes || 'Imported from CSV.' }));
+    const dupes = trades.length - fresh.length;
+    fresh.forEach((t) => { if (t.setup && !S.settings.strategies.includes(t.setup)) S.settings.strategies.push(t.setup); });
+    S.trades = [...fresh, ...S.trades];
+    persistTrades(); persistSettings(); render();
+    toast(`Imported ${plural(fresh.length, 'trade')}${dupes ? ` · ${dupes} duplicates skipped` : ''}${skipped ? ` · ${skipped} rows skipped` : ''}`);
+    return fresh.length;
+  }
+
+  // ---------------------------------------------------------------- theme
+  function applySavedTheme() {
+    let t = null;
+    try { t = localStorage.getItem(Store.KEYS.theme); } catch (e) { /* storage blocked */ }
+    if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+  }
+  function toggleTheme() {
+    const root = document.documentElement;
+    const dark = root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+    root.dataset.theme = dark ? 'light' : 'dark';
+    Store.setTheme(root.dataset.theme);
+    Glass.refresh(); render();
+  }
+
+  // ---------------------------------------------------------------- events
+  const actions = {
+    log: () => { const lk = lockState(); if (lk.locked) showGate(lk); else showLog(null); },
+    'log-anyway': () => showLog(null, { forceBroke: true }),
+    plan: () => showPlanSheet(),
+    'save-plan': () => savePlanSheet(),
+    'clear-plan': () => confirmInSheet("Remove today's plan?", 'Remove', () => { delete S.plans[todayStr()]; savePlans(); closeSheet(); render(); toast('Plan removed'); }),
+    'today-journal': () => showDay(todayStr()),
+    'save-review': () => saveReview(),
+    'do-import': () => { if (!imp.fresh.length) return; closeSheet(); mergeImported(imp.fresh, imp.result ? imp.result.skipped : 0); },
+    'add-rule': () => addTag('rules', '#st-new-rule'),
+    close: closeSheet,
+    save: saveTrade,
+    theme: toggleTheme,
+    settings: showSettings,
+    'save-settings': saveSettings,
+    edit: (el) => { const t = findTrade(el.dataset.id); if (t) showLog(t); },
+    duplicate: (el) => { const t = findTrade(el.dataset.id); if (t) showLog(t, { duplicate: true }); },
+    delete: (el) => {
+      const t = findTrade(el.dataset.id); if (!t) return;
+      confirmInSheet(`Delete this ${t.ticker} trade?`, 'Delete', () => {
+        S.trades = S.trades.filter((x) => x.id !== t.id); persistTrades(); closeSheet(); render(); toast('Trade deleted');
+      });
+    },
+    zoom: (el) => el.classList.toggle('zoomed'),
+    'remove-shot': () => { form.shot = null; $('#lf-thumb').hidden = true; $('#lf-shot').value = ''; $('#lf-shot-name').textContent = 'Drop, paste or choose an image'; },
+    'cal-prev': () => { S.cal = new Date(S.cal.getFullYear(), S.cal.getMonth() - 1, 1); renderCalendar(); },
+    'cal-next': () => { S.cal = new Date(S.cal.getFullYear(), S.cal.getMonth() + 1, 1); renderCalendar(); },
+    'save-day': (el) => {
+      const v = $('#day-note').value;
+      if (v.trim()) S.dayNotes[el.dataset.day] = v; else delete S.dayNotes[el.dataset.day];
+      if (!Store.saveDayNotes(S.dayNotes)) { toast('Could not save. Browser storage is full.', 'warn'); return; }
+      closeSheet(); render(); toast('Journal entry saved');
+    },
+    'log-on-day': (el) => (el.dataset.day === todayStr() ? actions.log() : showLog(null, { date: el.dataset.day })),
+    import: () => showImport(),
+    'export-csv': () => {
+      const list = journalList();
+      if (!list.length) { toast('No trades match the current filters.'); return; }
+      download(`zenith-trades-${todayStr()}.csv`, Csv.exportTrades(list), 'text/csv;charset=utf-8');
+      toast(`Exported ${plural(list.length, 'trade')}`);
+    },
+    'clear-filters': () => {
+      S.filters = { res: 'all', q: '', setup: '', side: '', from: '', to: '' };
+      $('#q').value = ''; $('#f-side').value = ''; $('#f-from').value = ''; $('#f-to').value = '';
+      $$('[data-res]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.res === 'all'));
+      S.dayLimit = 20; renderJournal();
+    },
+    'more-days': () => { S.dayLimit += 20; renderJournal(); },
+    'add-setup': () => addTag('strategies', '#st-new-setup'),
+    'add-mistake': () => addTag('mistakeTags', '#st-new-mistake'),
+    backup: () => { download(`zenith-backup-${todayStr()}.json`, backupText(), 'application/json'); toast('Backup downloaded'); },
+    restore: () => $('#backup-input').click(),
+    demo: () => confirmInSheet('Add sample trades from the last 6 weeks?', 'Add samples', () => {
+      const demo = Store.generateDemoTrades().filter((d) => !S.trades.some((t) => t.id === d.id));
+      S.trades = [...demo, ...S.trades]; persistTrades(); closeSheet(); render(); toast(`Added ${plural(demo.length, 'sample trade')}`);
+    }),
+    wipe: () => confirmInSheet(`Permanently delete all ${plural(S.trades.length, 'trade')}, journal entries, plans and reviews?`, 'Delete everything', () => {
+      S.trades = []; S.dayNotes = {}; S.plans = {}; S.reviews = {};
+      persistTrades(); Store.saveDayNotes(S.dayNotes); savePlans(); saveReviews(); closeSheet(); render(); toast('Journal cleared');
+    }),
+  };
+  const backupText = () => Store.backup(S.trades, S.settings, S.dayNotes, { plans: S.plans, reviews: S.reviews, prefs: S.prefs });
+
+  const pressHandlers = [
+    ['[data-range]', (b) => { S.range = +b.dataset.range; $$('[data-range]').forEach((x) => x.setAttribute('aria-pressed', x === b)); equitySVG(since(S.range)); }],
+    ['[data-period]', (b) => { S.period = +b.dataset.period; $$('[data-period]').forEach((x) => x.setAttribute('aria-pressed', x === b)); renderInsights(); }],
+    ['[data-res]', (b) => { S.filters.res = b.dataset.res; S.dayLimit = 20; $$('[data-res]').forEach((x) => x.setAttribute('aria-pressed', x === b)); renderJournal(); }],
+    ['[data-side]', (b) => { form.side = b.dataset.side; $$('[data-side]').forEach((x) => x.setAttribute('aria-pressed', x === b)); preview(); }],
+    ['[data-asset]', (b) => { form.asset = b.dataset.asset; form.assetAuto = false; syncAsset(); preview(); }],
+    ['[data-mood]', (b) => { form.mood = b.dataset.mood; $$('[data-mood]').forEach((x) => x.setAttribute('aria-pressed', x === b)); }],
+    ['[data-mistake]', (b) => { const k = b.dataset.mistake; if (form.mistakes.has(k)) form.mistakes.delete(k); else form.mistakes.add(k); b.setAttribute('aria-pressed', form.mistakes.has(k)); }],
+    ['[data-rm-setup]', (b) => { S.settings.strategies = S.settings.strategies.filter((x) => x !== b.dataset.rmSetup); persistSettings(); b.closest('.chip').remove(); }],
+    ['[data-plan]', (b) => { form.plan = form.plan === b.dataset.plan ? null : b.dataset.plan; form.planTouched = true; syncPlan(); }],
+    ['[data-plan-setup]', (b) => b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true')],
+    ['[data-rm-rule]', (b) => { S.settings.rules = (S.settings.rules || []).filter((x) => x !== b.dataset.rmRule); persistSettings(); b.closest('.chip').remove(); }],
+    ['[data-rm-mistake]', (b) => { S.settings.mistakeTags = S.settings.mistakeTags.filter((x) => x !== b.dataset.rmMistake); persistSettings(); b.closest('.chip').remove(); }],
+    ['[data-trade]', (b) => showTrade(b.dataset.trade)],
+    ['[data-day]', (b) => showDay(b.dataset.day)],
+  ];
+
+  document.addEventListener('click', (e) => {
+    const act = e.target.closest('[data-act]');
+    if (act && actions[act.dataset.act]) { actions[act.dataset.act](act, e); return; }
+    for (const [sel, fn] of pressHandlers) { const el = e.target.closest(sel); if (el) { fn(el, e); return; } }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    const open = $('#sheet').classList.contains('open');
+    if (e.key === 'Escape' && open) { e.preventDefault(); closeSheet(); return; }
+    if (open && e.key === 'Enter' && e.target.tagName === 'INPUT' && e.target.closest('#log-form') && e.target.type !== 'file') { e.preventDefault(); saveTrade(); return; }
+    if (open && e.key === 'Enter' && e.target.tagName === 'INPUT' && e.target.closest('#plan-form')) { e.preventDefault(); savePlanSheet(); return; }
+    if (open && e.key === 'Tab') {
+      const f = $$('#sheet button, #sheet input:not([type="hidden"]), #sheet select, #sheet textarea, #sheet summary, #sheet label.drop').filter((n) => n.offsetParent !== null && !n.hidden);
+      if (!f.length) return;
+      if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
+      else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+      return;
+    }
+    if (!open && (e.key === 'n' || e.key === 'N') && !e.metaKey && !e.ctrlKey && !e.altKey && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); actions.log(); }
+  });
+  document.addEventListener('paste', (e) => {
+    if (S.sheet !== 'log') return;
+    const item = [...(e.clipboardData?.items || [])].find((i) => i.type.startsWith('image/'));
+    if (item) { e.preventDefault(); $('#lf-more').open = true; attachImage(item.getAsFile()); }
+  });
+
+  let qt;
+  $('#q').addEventListener('input', (e) => { clearTimeout(qt); qt = setTimeout(() => { S.filters.q = e.target.value; S.dayLimit = 20; renderJournal(); }, 120); });
+  $('#f-setup').addEventListener('change', (e) => { S.filters.setup = e.target.value; renderJournal(); });
+  $('#f-side').addEventListener('change', (e) => { S.filters.side = e.target.value; renderJournal(); });
+  $('#f-from').addEventListener('change', (e) => { S.filters.from = e.target.value; renderJournal(); });
+  $('#f-to').addEventListener('change', (e) => { S.filters.to = e.target.value; renderJournal(); });
+  document.addEventListener('change', (e) => {
+    const box = e.target.closest && e.target.closest('[data-rule]');
+    if (!box) return;
+    const plan = S.plans[todayStr()]; if (!plan) return;
+    plan.rules = { ...(plan.rules || {}), [box.dataset.rule]: box.checked };
+    savePlans(); renderPlan();
+  });
+  window.addEventListener('hashchange', () => setView(location.hash.slice(1)));
+  let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (S.view === 'today') equitySVG(since(S.range)); }, 120); });
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { Glass.refresh(); render(); });
+  window.addEventListener('storage', (e) => {
+    if (e.key === Store.KEYS.trades) { S.trades = Store.loadTrades() || []; render(); }
+    if (e.key === Store.KEYS.settings) { S.settings = Store.loadSettings(); render(); }
+  });
+
+  // ---------------------------------------------------------------- init
+  function init() {
+    $('#sheet').inert = true;
+    applySavedTheme();
+    Glass.refresh();
+    const saved = Store.loadTrades();
+    if (saved) S.trades = saved;
+    else if (!S.settings.seeded) {
+      S.trades = Store.generateDemoTrades();
+      S.settings.seeded = true;
+      persistTrades(); persistSettings();
+      setTimeout(() => toast('Sample journal loaded. Clear it anytime in Settings.'), 900);
+    }
+    S.trades = S.trades.map((t) => ({ mistakes: [], notes: '', fees: 0, multiplier: 1, ...t }));
+    setView(location.hash.slice(1) || 'today');
+  }
+
+  init();
+})();
