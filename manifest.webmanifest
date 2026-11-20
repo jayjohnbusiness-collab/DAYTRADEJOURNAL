@@ -1,0 +1,10 @@
+{
+  "name": "Zenith Journal",
+  "short_name": "Zenith",
+  "description": "Minimalist day trading journal with analytics, P&L calendar and risk management.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#07090E",
+  "theme_color": "#07090E",
+  "icons": [{ "src": "assets/img/favicon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

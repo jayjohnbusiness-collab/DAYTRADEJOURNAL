@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Zenith Journal</title>
+  <meta name="description" content="Zenith Journal is a minimalist day trading journal with performance analytics, a P&L calendar, execution tracking and risk management. Your data stays in your browser.">
+  <meta name="theme-color" content="#07090E">
+  <meta property="og:title" content="Zenith Journal - Day Trading Journal">
+  <meta property="og:description" content="Performance analytics, execution tracking, P&L calendar and risk management for active traders.">
+  <meta property="og:type" content="website">
+  <link rel="icon" href="assets/img/favicon.svg" type="image/svg+xml">
+  <link rel="manifest" href="manifest.webmanifest">
+
+  <!-- Apply the saved theme before first paint to avoid a flash. -->
+  <script>
+    (function () {
+      try {
+        if (localStorage.getItem('zenith_theme') === 'light') {
+          document.documentElement.classList.remove('dark');
+          document.documentElement.classList.add('light');
+        }
+      } catch (e) {}
+    })();
+  </script>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="assets/vendor/fontawesome/css/fontawesome.min.css">
+  <link rel="stylesheet" href="assets/vendor/fontawesome/css/solid.min.css">
+  <link rel="stylesheet" href="assets/css/tailwind.css">
+</head>
+<body class="min-h-screen flex flex-col antialiased selection:bg-accentViolet selection:text-white">
+  <a href="#main" class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[60] btn-primary">Skip to content</a>
+
+  <!-- ============ HEADER ============ -->
+  <header class="sticky top-0 z-30 backdrop-blur-xl border-b theme-border" style="background: color-mix(in srgb, var(--bg-main) 85%, transparent);">
+    <div class="max-w-[1600px] mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-5 min-w-0">
+        <a href="#dashboard" class="flex items-center gap-2.5 group shrink-0" aria-label="Zenith Journal home">
+          <div class="w-8 h-8 rounded-xl bg-gradient-to-tr from-accentViolet via-indigo-500 to-accentCyan flex items-center justify-center shadow-lg shadow-accentViolet/20 group-hover:rotate-12 group-hover:scale-110 transition duration-300">
+            <i class="fa-solid fa-chart-line text-white text-xs" aria-hidden="true"></i>
+          </div>
+          <span class="font-bold text-base tracking-tight theme-text-primary">ZENITH<span class="text-accentCyan font-light">.journal</span></span>
+        </a>
+        <button type="button" data-action="open-settings" class="hidden md:flex items-center gap-2 glass-card px-3 py-1.5 rounded-full text-xs min-w-0" title="Account settings">
+          <span class="w-2 h-2 rounded-full bg-gain animate-pulse shrink-0" aria-hidden="true"></span>
+          <span class="theme-text-secondary font-medium truncate" id="hdr-account-name">Main Trading Acct</span>
+          <span class="theme-text-muted font-mono text-[11px] pl-1 border-l theme-border" id="hdr-account-id">#8492-APEX</span>
+        </button>
+      </div>
+
+      <div class="flex items-center gap-2 sm:gap-3">
+        <button type="button" data-action="open-deck" class="hidden sm:inline-flex btn bg-accentViolet/10 border border-accentViolet/30 text-accentViolet hover:bg-accentViolet/20 rounded-full">
+          <i class="fa-solid fa-layer-group" aria-hidden="true"></i><span>Review Deck</span>
+        </button>
+        <button type="button" data-action="open-deck" class="sm:hidden icon-btn" aria-label="Open review deck"><i class="fa-solid fa-layer-group text-xs" aria-hidden="true"></i></button>
+        <button type="button" data-action="toggle-theme" class="icon-btn" aria-label="Toggle light and dark mode">
+          <i class="fa-solid fa-sun text-xs text-amber-500 light-only" aria-hidden="true"></i>
+          <i class="fa-solid fa-moon text-xs text-accentCyan dark-only" aria-hidden="true"></i>
+        </button>
+        <button type="button" data-action="open-settings" class="icon-btn" aria-label="Settings"><i class="fa-solid fa-gear text-xs" aria-hidden="true"></i></button>
+        <button type="button" data-action="new-trade" class="btn-primary group py-2.5">
+          <i class="fa-solid fa-plus group-hover:rotate-90 transition duration-300" aria-hidden="true"></i>
+          <span class="hidden sm:inline">Log Trade</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Primary navigation -->
+    <nav class="max-w-[1600px] mx-auto px-4 sm:px-8 pb-2 flex items-center gap-1 overflow-x-auto no-scrollbar" aria-label="Primary">
+      <a href="#dashboard" class="nav-tab" data-nav="dashboard"><i class="fa-solid fa-gauge-high" aria-hidden="true"></i>Dashboard</a>
+      <a href="#trades" class="nav-tab" data-nav="trades"><i class="fa-solid fa-list" aria-hidden="true"></i>Trade Log</a>
+      <a href="#calendar" class="nav-tab" data-nav="calendar"><i class="fa-solid fa-calendar-days" aria-hidden="true"></i>Calendar</a>
+      <a href="#analytics" class="nav-tab" data-nav="analytics"><i class="fa-solid fa-chart-column" aria-hidden="true"></i>Analytics</a>
+    </nav>
+  </header>
+
+  <main id="main" class="flex-1 max-w-[1600px] w-full mx-auto px-4 sm:px-8 py-6 sm:py-8">
+
+    <!-- ============ DASHBOARD VIEW ============ -->
+    <section id="view-dashboard" class="view space-y-6" data-view="dashboard" aria-labelledby="dash-title">
+      <h1 id="dash-title" class="sr-only">Dashboard</h1>
+
+      <!-- KPI cards -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <div class="glass-card hover-lift rounded-2xl p-5 relative overflow-hidden group">
+          <div class="absolute -right-10 -top-10 w-28 h-28 bg-gainGlow/20 rounded-full blur-2xl group-hover:bg-gainGlow/30 transition duration-500" aria-hidden="true"></div>
+          <div class="flex items-center justify-between text-xs font-medium theme-text-secondary mb-2">
+            <span>Net Realized P&amp;L</span>
+            <span id="kpi-return" class="badge-gain badge-gain-pulse" title="Return on starting balance">+0.0%</span>
+          </div>
+          <div class="text-3xl font-bold font-mono tracking-tight" id="kpi-net-pnl">$0.00</div>
+          <div class="flex items-center justify-between text-[11px] theme-text-secondary mt-4 pt-3 border-t theme-border">
+            <span>Expectancy / Trade</span>
+            <span class="theme-text-primary font-mono font-medium" id="kpi-expectancy">$0.00</span>
+          </div>
+        </div>
+
+        <div class="glass-card hover-lift rounded-2xl p-5 relative overflow-hidden group">
+          <div class="absolute -right-10 -top-10 w-28 h-28 bg-accentCyan/10 rounded-full blur-2xl group-hover:bg-accentCyan/20 transition duration-500" aria-hidden="true"></div>
+          <div class="flex items-center justify-between text-xs font-medium theme-text-secondary mb-2">
+            <span>Win Rate</span><i class="fa-solid fa-chart-pie text-accentCyan/70" aria-hidden="true"></i>
+          </div>
+          <div class="flex items-baseline gap-2">
+            <div class="text-3xl font-bold font-mono theme-text-primary tracking-tight" id="kpi-win-rate">0.0%</div>
+            <span class="text-xs theme-text-secondary font-mono" id="kpi-win-ratio">(0W / 0L)</span>
+          </div>
+          <div class="w-full h-1.5 rounded-full mt-4 overflow-hidden flex subtle-bg" role="presentation">
+            <div id="kpi-win-bar" class="bg-gain h-full transition-all duration-700 ease-out" style="width:0%"></div>
+            <div id="kpi-loss-bar" class="bg-loss h-full transition-all duration-700 ease-out" style="width:0%"></div>
+          </div>
+        </div>
+
+        <div class="glass-card hover-lift rounded-2xl p-5 relative overflow-hidden group">
+          <div class="absolute -right-10 -top-10 w-28 h-28 bg-accentViolet/15 rounded-full blur-2xl group-hover:bg-accentViolet/25 transition duration-500" aria-hidden="true"></div>
+          <div class="flex items-center justify-between text-xs font-medium theme-text-secondary mb-2">
+            <span>Profit Factor &amp; Avg R</span><i class="fa-solid fa-scale-balanced text-accentViolet/70" aria-hidden="true"></i>
+          </div>
+          <div class="flex items-baseline justify-between">
+            <div>
+              <div class="text-3xl font-bold font-mono theme-text-primary tracking-tight" id="kpi-profit-factor">0.00</div>
+              <span class="kpi-label">Profit Factor</span>
+            </div>
+            <div class="text-right">
+              <div class="text-2xl font-bold font-mono text-accentCyan" id="kpi-avg-r">0.00R</div>
+              <span class="kpi-label">Avg R Multiple</span>
+            </div>
+          </div>
+          <div class="flex items-center justify-between text-[11px] theme-text-secondary mt-3 pt-2 border-t theme-border">
+            <span>Avg Win : Avg Loss</span>
+            <span class="font-mono" id="kpi-payoff">$0 : $0</span>
+          </div>
+        </div>
+
+        <div class="glass-card hover-lift rounded-2xl p-5 relative overflow-hidden group">
+          <div class="absolute -right-10 -top-10 w-28 h-28 bg-amber-500/10 rounded-full blur-2xl group-hover:bg-amber-500/20 transition duration-500" aria-hidden="true"></div>
+          <div class="flex items-center justify-between text-xs font-medium theme-text-secondary mb-2">
+            <span>Total Activity</span><i class="fa-solid fa-bolt text-amber-400/70" aria-hidden="true"></i>
+          </div>
+          <div class="flex items-baseline justify-between">
+            <div>
+              <div class="text-3xl font-bold font-mono theme-text-primary tracking-tight" id="kpi-total-trades">0</div>
+              <span class="kpi-label">Total Logs</span>
+            </div>
+            <div class="text-right">
+              <div class="text-2xl font-bold font-mono theme-text-primary" id="kpi-avg-hold">—</div>
+              <span class="kpi-label">Avg Hold</span>
+            </div>
+          </div>
+          <div class="flex items-center justify-between text-[11px] theme-text-secondary mt-3 pt-2 border-t theme-border">
+            <span>Current Streak</span>
+            <span class="font-mono font-semibold" id="kpi-streak">—</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Daily loss guard -->
+      <div class="glass-card rounded-2xl p-4 flex flex-col sm:flex-row items-center justify-between gap-4">
+        <div class="flex items-center gap-3 w-full sm:w-auto">
+          <div class="w-9 h-9 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-400 flex items-center justify-center shrink-0">
+            <i class="fa-solid fa-shield-halved text-sm" aria-hidden="true"></i>
+          </div>
+          <div>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-xs font-bold theme-text-primary uppercase tracking-wider font-mono">Max Daily Loss Guard</span>
+              <span id="risk-guard-status" class="badge-gain">ACTIVE</span>
+            </div>
+            <p class="text-[11px] theme-text-muted">Today: <span id="risk-today-pnl" class="font-mono theme-text-primary font-semibold">$0.00</span> · limit <span id="risk-limit-val" class="font-mono theme-text-primary font-semibold">$1,500.00</span> / session</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-4 w-full sm:w-auto justify-between sm:justify-end">
+          <div class="w-36 sm:w-56 h-2 rounded-full overflow-hidden subtle-bg" role="progressbar" aria-label="Daily loss limit used" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="risk-guard-progress">
+            <div id="risk-guard-bar" class="bg-gain h-full transition-all duration-500" style="width:0%"></div>
+          </div>
+          <button type="button" data-action="open-settings" data-focus="set-loss-limit" class="text-xs font-mono text-accentCyan hover:underline font-semibold whitespace-nowrap">Config Limit</button>
+        </div>
+      </div>
+
+      <!-- Charts -->
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div class="glass-card rounded-2xl p-6 lg:col-span-2 flex flex-col">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+            <div>
+              <h2 class="text-sm font-semibold theme-text-primary tracking-wide flex items-center gap-2">
+                <span class="relative flex w-2 h-2"><span class="absolute inline-flex h-full w-full rounded-full bg-accentCyan opacity-60 animate-ping"></span><span class="relative inline-flex w-2 h-2 rounded-full bg-accentCyan"></span></span>
+                Cumulative Equity Curve
+              </h2>
+              <p class="text-xs theme-text-secondary mt-0.5">Realized net P&amp;L progression, trade by trade</p>
+            </div>
+            <div class="seg" role="group" aria-label="Equity curve timeframe">
+              <button type="button" class="seg-btn is-active" data-timeframe="ALL">All Time</button>
+              <button type="button" class="seg-btn" data-timeframe="30D">30 Days</button>
+              <button type="button" class="seg-btn" data-timeframe="7D">7 Days</button>
+            </div>
+          </div>
+          <div class="relative w-full h-[260px]"><canvas id="equityChart" aria-label="Cumulative equity curve chart" role="img"></canvas></div>
+        </div>
+
+        <div class="glass-card rounded-2xl p-6 flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between mb-2">
+              <h2 class="text-sm font-semibold theme-text-primary tracking-wide flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-accentViolet"></span>Hourly Edge Breakdown</h2>
+              <span class="text-[10px] font-mono theme-text-muted">P&amp;L by Hour</span>
+            </div>
+            <p class="text-xs theme-text-secondary mb-4">Find your highest-expectancy execution windows</p>
+            <div class="relative w-full h-[180px]"><canvas id="hourlyEdgeChart" aria-label="P&L by hour of day chart" role="img"></canvas></div>
+          </div>
+          <div class="subtle-bg rounded-xl p-3 border theme-border mt-4 flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2"><i class="fa-solid fa-clock text-accentViolet text-xs" aria-hidden="true"></i><span class="text-xs theme-text-secondary font-medium">Prime Trading Window</span></div>
+            <span class="text-xs font-mono font-semibold text-gain" id="prime-window">—</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Recent trades + insights -->
+      <div class="grid grid-cols-1 xl:grid-cols-3 gap-6">
+        <div class="glass-card rounded-2xl p-6 xl:col-span-2">
+          <div class="flex items-center justify-between mb-4">
+            <div>
+              <h2 class="text-base font-semibold theme-text-primary">Recent Executions</h2>
+              <p class="text-xs theme-text-muted mt-0.5">Your latest logged trades. Click a row for details.</p>
+            </div>
+            <a href="#trades" class="text-xs font-semibold text-accentCyan hover:underline">View all <i class="fa-solid fa-arrow-right text-[10px]" aria-hidden="true"></i></a>
+          </div>
+          <div class="overflow-x-auto rounded-xl border theme-border">
+            <table class="tbl">
+              <thead><tr><th>Date</th><th>Ticker</th><th>Dir</th><th>Setup</th><th class="text-right">Net P&amp;L</th><th class="text-right">R</th></tr></thead>
+              <tbody id="recent-body" class="font-mono"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="glass-card rounded-2xl p-6">
+          <h2 class="text-base font-semibold theme-text-primary flex items-center gap-2"><i class="fa-solid fa-lightbulb text-amber-400" aria-hidden="true"></i>Coaching Insights</h2>
+          <p class="text-xs theme-text-muted mt-0.5 mb-4">Rule-based notes generated from your own data</p>
+          <ul id="insights-list" class="space-y-3 text-xs theme-text-secondary leading-relaxed"></ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ TRADE LOG VIEW ============ -->
+    <section id="view-trades" class="view hidden" data-view="trades" aria-labelledby="trades-title">
+      <div class="glass-card rounded-2xl p-4 sm:p-6 flex flex-col">
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-5">
+          <div>
+            <h1 id="trades-title" class="text-base font-semibold theme-text-primary tracking-wide">Executed Trades Log</h1>
+            <p class="text-xs theme-text-muted mt-0.5">Full audit trail of executions, setups and mindset state</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <label for="csv-file-input" class="btn-ghost cursor-pointer"><i class="fa-solid fa-file-import text-accentCyan" aria-hidden="true"></i><span>Import CSV</span></label>
+            <input type="file" id="csv-file-input" accept=".csv,text/csv" class="hidden">
+            <button type="button" class="btn-ghost" data-action="export-csv"><i class="fa-solid fa-file-export text-accentCyan" aria-hidden="true"></i><span>Export CSV</span></button>
+            <button type="button" class="btn-primary" data-action="new-trade"><i class="fa-solid fa-plus" aria-hidden="true"></i><span>Log Trade</span></button>
+          </div>
+        </div>
+
+        <!-- Filters -->
+        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-[minmax(200px,1.4fr)_1fr_1fr_1fr_auto] gap-3 mb-4">
+          <div class="relative">
+            <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-xs theme-text-muted" aria-hidden="true"></i>
+            <input type="search" id="trade-search" class="input pl-9" placeholder="Search ticker, setup, notes..." aria-label="Search trades">
+          </div>
+          <select id="filter-setup" class="input" aria-label="Filter by setup"><option value="">All setups</option></select>
+          <input type="date" id="filter-from" class="input" aria-label="From date">
+          <input type="date" id="filter-to" class="input" aria-label="To date">
+          <button type="button" class="btn-ghost" data-action="clear-filters"><i class="fa-solid fa-rotate-left" aria-hidden="true"></i>Reset</button>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 mb-5" role="group" aria-label="Quick filters">
+          <button type="button" class="chip is-active" data-chip="ALL">All Trades</button>
+          <button type="button" class="chip" data-chip="WIN">Wins</button>
+          <button type="button" class="chip" data-chip="LOSS">Losses</button>
+          <button type="button" class="chip" data-chip="LONG">Longs</button>
+          <button type="button" class="chip" data-chip="SHORT">Shorts</button>
+          <button type="button" class="chip" data-chip="MISTAKE">Mistakes</button>
+          <span id="filter-summary" class="ml-auto text-[11px] font-mono theme-text-muted"></span>
+        </div>
+
+        <div class="overflow-x-auto rounded-xl border theme-border">
+          <table class="tbl">
+            <thead>
+              <tr>
+                <th data-sort="ts" aria-sort="descending">Date / Time <i class="fa-solid fa-sort-down sort-icon" aria-hidden="true"></i></th>
+                <th data-sort="ticker">Ticker</th>
+                <th data-sort="direction">Dir</th>
+                <th data-sort="setup">Setup</th>
+                <th class="text-right" data-sort="entry">Entry</th>
+                <th class="text-right" data-sort="exit">Exit</th>
+                <th class="text-right" data-sort="units">Units</th>
+                <th class="text-right" data-sort="pnl">Net P&amp;L</th>
+                <th class="text-right" data-sort="rMultiple">R</th>
+                <th class="text-center" data-sort="emotion">Mindset</th>
+                <th class="text-center">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="trade-table-body" class="font-mono"></tbody>
+          </table>
+        </div>
+
+        <div class="flex flex-col sm:flex-row items-center justify-between gap-3 text-xs theme-text-muted mt-4">
+          <span>Showing <strong id="visible-count" class="theme-text-primary">0</strong> of <strong id="total-count" class="theme-text-primary">0</strong> trades</span>
+          <div class="flex items-center gap-2" id="pager">
+            <button type="button" class="icon-btn" data-action="page-prev" aria-label="Previous page"><i class="fa-solid fa-chevron-left text-[10px]" aria-hidden="true"></i></button>
+            <span class="font-mono" id="page-label">1 / 1</span>
+            <button type="button" class="icon-btn" data-action="page-next" aria-label="Next page"><i class="fa-solid fa-chevron-right text-[10px]" aria-hidden="true"></i></button>
+          </div>
+        </div>
+        <p class="text-[11px] theme-text-muted mt-4">CSV import accepts a header row with columns like <span class="font-mono">Date, Time, Symbol, Side, Entry, Exit, Qty, Fees, P&amp;L, Stop, Setup</span>. Missing P&amp;L is calculated from prices.</p>
+      </div>
+    </section>
+
+    <!-- ============ CALENDAR VIEW ============ -->
+    <section id="view-calendar" class="view hidden space-y-6" data-view="calendar" aria-labelledby="cal-title">
+      <div class="glass-card rounded-2xl p-4 sm:p-6">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
+          <div class="flex items-center gap-3">
+            <button type="button" class="icon-btn" data-action="cal-prev" aria-label="Previous month"><i class="fa-solid fa-chevron-left text-xs" aria-hidden="true"></i></button>
+            <h1 id="cal-title" class="text-lg font-bold theme-text-primary min-w-[170px] text-center">Month</h1>
+            <button type="button" class="icon-btn" data-action="cal-next" aria-label="Next month"><i class="fa-solid fa-chevron-right text-xs" aria-hidden="true"></i></button>
+            <button type="button" class="btn-ghost" data-action="cal-today">Today</button>
+          </div>
+          <div class="grid grid-cols-3 gap-3 font-mono text-right">
+            <div><span class="kpi-label block">Month P&amp;L</span><span id="cal-month-pnl" class="text-base font-bold">$0.00</span></div>
+            <div><span class="kpi-label block">Green Days</span><span id="cal-green-days" class="text-base font-bold theme-text-primary">0 / 0</span></div>
+            <div><span class="kpi-label block">Trades</span><span id="cal-month-trades" class="text-base font-bold theme-text-primary">0</span></div>
+          </div>
+        </div>
+        <div class="grid grid-cols-7 lg:grid-cols-8 gap-1.5 sm:gap-2 text-[10px] font-mono uppercase tracking-wider theme-text-muted mb-2" aria-hidden="true">
+          <div class="text-center">Sun</div><div class="text-center">Mon</div><div class="text-center">Tue</div><div class="text-center">Wed</div><div class="text-center">Thu</div><div class="text-center">Fri</div><div class="text-center">Sat</div><div class="text-center hidden lg:block">Week</div>
+        </div>
+        <div id="cal-grid" class="grid grid-cols-7 lg:grid-cols-8 gap-1.5 sm:gap-2"></div>
+        <p class="text-[11px] theme-text-muted mt-4">Click a trading day to see its trades and write your daily journal entry.</p>
+      </div>
+    </section>
+
+    <!-- ============ ANALYTICS VIEW ============ -->
+    <section id="view-analytics" class="view hidden space-y-6" data-view="analytics" aria-labelledby="an-title">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 id="an-title" class="text-lg font-bold theme-text-primary">Performance Analytics</h1>
+          <p class="text-xs theme-text-muted">Break down your edge by setup, time, mindset and direction</p>
+        </div>
+        <div class="seg" role="group" aria-label="Analytics period">
+          <button type="button" class="seg-btn is-active" data-an-period="ALL">All Time</button>
+          <button type="button" class="seg-btn" data-an-period="90D">90 Days</button>
+          <button type="button" class="seg-btn" data-an-period="30D">30 Days</button>
+          <button type="button" class="seg-btn" data-an-period="7D">7 Days</button>
+        </div>
+      </div>
+
+      <div id="an-stats" class="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-6 gap-3"></div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div class="glass-card rounded-2xl p-6"><h2 class="text-sm font-semibold theme-text-primary mb-1">P&amp;L by Setup</h2><p class="text-xs theme-text-muted mb-4">Which playbook setups actually pay</p><div class="relative h-[240px]"><canvas id="setupChart" role="img" aria-label="P&L by setup"></canvas></div></div>
+        <div class="glass-card rounded-2xl p-6"><h2 class="text-sm font-semibold theme-text-primary mb-1">P&amp;L by Weekday</h2><p class="text-xs theme-text-muted mb-4">Day-of-week tendencies</p><div class="relative h-[240px]"><canvas id="weekdayChart" role="img" aria-label="P&L by weekday"></canvas></div></div>
+        <div class="glass-card rounded-2xl p-6"><h2 class="text-sm font-semibold theme-text-primary mb-1">P&amp;L by Mindset</h2><p class="text-xs theme-text-muted mb-4">How your emotional state affects results</p><div class="relative h-[240px]"><canvas id="emotionChart" role="img" aria-label="P&L by mindset"></canvas></div></div>
+        <div class="glass-card rounded-2xl p-6"><h2 class="text-sm font-semibold theme-text-primary mb-1">R-Multiple Distribution</h2><p class="text-xs theme-text-muted mb-4">Shape of your outcomes in units of risk</p><div class="relative h-[240px]"><canvas id="rDistChart" role="img" aria-label="R multiple distribution"></canvas></div></div>
+      </div>
+
+      <div class="grid grid-cols-1 xl:grid-cols-2 gap-6">
+        <div class="glass-card rounded-2xl p-6">
+          <h2 class="text-sm font-semibold theme-text-primary mb-4">Setup Performance</h2>
+          <div class="overflow-x-auto rounded-xl border theme-border">
+            <table class="tbl"><thead><tr><th>Setup</th><th class="text-right">Trades</th><th class="text-right">Win %</th><th class="text-right">Avg R</th><th class="text-right">Net P&amp;L</th></tr></thead><tbody id="an-setup-body" class="font-mono"></tbody></table>
+          </div>
+        </div>
+        <div class="glass-card rounded-2xl p-6">
+          <h2 class="text-sm font-semibold theme-text-primary mb-4">Symbols, Direction &amp; Mistakes</h2>
+          <div class="overflow-x-auto rounded-xl border theme-border">
+            <table class="tbl"><thead><tr><th>Group</th><th class="text-right">Trades</th><th class="text-right">Win %</th><th class="text-right">Net P&amp;L</th></tr></thead><tbody id="an-group-body" class="font-mono"></tbody></table>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="max-w-[1600px] w-full mx-auto px-4 sm:px-8 py-6 text-[11px] theme-text-muted flex flex-col sm:flex-row gap-2 justify-between">
+    <span>Zenith Journal · Your data is stored only in this browser. Export backups regularly from Settings.</span>
+    <span>Not financial advice.</span>
+  </footer>
+
+  <!-- ============ TRADE FORM SLIDE-OVER ============ -->
+  <div id="panel-overlay" class="overlay" data-overlay="panel" aria-hidden="true">
+    <div class="panel-box fixed inset-y-0 right-0 w-full max-w-lg flex flex-col border-l theme-border shadow-2xl" style="background: var(--bg-main);" role="dialog" aria-modal="true" aria-labelledby="panel-title">
+      <div class="px-6 py-5 border-b theme-border flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+          <div class="w-7 h-7 rounded-lg bg-accentViolet/20 text-accentViolet flex items-center justify-center text-xs"><i class="fa-solid fa-pen-to-square" aria-hidden="true"></i></div>
+          <h2 id="panel-title" class="text-base font-bold theme-text-primary tracking-tight">Log New Trade</h2>
+        </div>
+        <button type="button" data-action="close-overlay" class="icon-btn" aria-label="Close"><i class="fa-solid fa-xmark text-sm" aria-hidden="true"></i></button>
+      </div>
+
+      <form id="trade-form" class="p-6 space-y-4 overflow-y-auto flex-1" novalidate>
+        <input type="hidden" id="form-id">
+        <div class="grid grid-cols-2 gap-3">
+          <div><label for="form-date" class="field-label">Date *</label><input type="date" id="form-date" required class="input font-mono"></div>
+          <div><label for="form-time" class="field-label">Entry Time *</label><input type="time" id="form-time" required class="input font-mono"></div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label for="form-ticker" class="field-label">Symbol *</label>
+            <input type="text" id="form-ticker" required maxlength="16" placeholder="NQ" autocomplete="off" list="ticker-list" class="input font-mono uppercase">
+            <datalist id="ticker-list"></datalist>
+          </div>
+          <div>
+            <span class="field-label" id="dir-label">Direction *</span>
+            <div class="grid grid-cols-2 gap-2" role="radiogroup" aria-labelledby="dir-label">
+              <button type="button" class="dir-btn is-long" data-direction="LONG" role="radio" aria-checked="true">LONG</button>
+              <button type="button" class="dir-btn" data-direction="SHORT" role="radio" aria-checked="false">SHORT</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label for="form-asset-class" class="field-label">Asset Class</label>
+            <select id="form-asset-class" class="input">
+              <option value="STOCK">Stock / ETF / Crypto / Forex ($1/pt)</option>
+              <option value="FUTURES">Futures (point multiplier)</option>
+              <option value="OPTIONS">Options (x100)</option>
+            </select>
+          </div>
+          <div id="multiplier-container" class="hidden">
+            <label for="form-multiplier" class="field-label">Multiplier ($/pt) *</label>
+            <input type="number" step="any" min="0" id="form-multiplier" value="20" class="input font-mono" list="mult-presets">
+            <datalist id="mult-presets"><option value="20">NQ</option><option value="2">MNQ</option><option value="50">ES</option><option value="5">MES</option><option value="1000">CL</option><option value="100">GC</option><option value="5">YM</option></datalist>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-3 gap-3">
+          <div><label for="form-entry" class="field-label">Entry ($) *</label><input type="number" step="any" min="0" id="form-entry" required placeholder="142.50" class="input font-mono"></div>
+          <div><label for="form-exit" class="field-label">Exit ($) *</label><input type="number" step="any" min="0" id="form-exit" required placeholder="145.80" class="input font-mono"></div>
+          <div><label for="form-units" class="field-label">Units *</label><input type="number" step="any" min="0" id="form-units" required placeholder="200" class="input font-mono"></div>
+        </div>
+
+        <div class="space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="field-label mb-0">Risk / Stop</span>
+            <div class="seg text-[10px]" role="group" aria-label="Risk input mode">
+              <button type="button" class="seg-btn is-active" data-risk-mode="price">Stop Price</button>
+              <button type="button" class="seg-btn" data-risk-mode="dollars">$ Risk</button>
+              <button type="button" class="seg-btn" data-risk-mode="points">Points</button>
+              <button type="button" class="seg-btn" data-risk-mode="rr">Manual R</button>
+            </div>
+          </div>
+          <div class="grid grid-cols-3 gap-3">
+            <div><label for="form-risk-val" class="field-label" id="risk-label">Stop Loss Price ($)</label><input type="number" step="any" id="form-risk-val" placeholder="Optional" class="input font-mono"></div>
+            <div><label for="form-fees" class="field-label">Fees ($)</label><input type="number" step="any" min="0" id="form-fees" value="0" class="input font-mono"></div>
+            <div><label for="form-hold" class="field-label">Hold (min)</label><input type="number" step="1" min="0" id="form-hold" placeholder="15" class="input font-mono"></div>
+          </div>
+        </div>
+
+        <div class="subtle-bg rounded-xl p-3.5 border theme-border grid grid-cols-3 gap-2 font-mono" aria-live="polite">
+          <div><span class="text-[9px] theme-text-muted uppercase tracking-wider block">Est. Net P&amp;L</span><span id="preview-pnl" class="text-xs font-bold theme-text-secondary">$0.00</span></div>
+          <div><span class="text-[9px] theme-text-muted uppercase tracking-wider block">Risk Amount</span><span id="preview-risk-amt" class="text-xs font-bold text-loss">—</span></div>
+          <div class="text-right"><span class="text-[9px] theme-text-muted uppercase tracking-wider block">Est. R-Multiple</span><span id="preview-rmult" class="text-xs font-bold text-accentCyan">—</span></div>
+        </div>
+
+        <div>
+          <div class="flex items-center justify-between mb-1.5">
+            <label for="form-setup" class="field-label mb-0">Strategy / Setup</label>
+            <button type="button" data-action="toggle-custom-setup" class="text-[11px] font-semibold text-accentCyan hover:underline flex items-center gap-1"><i class="fa-solid fa-plus text-[10px]" aria-hidden="true"></i>New Strategy</button>
+          </div>
+          <div id="setup-select-container"><select id="form-setup" class="input"></select></div>
+          <div id="setup-custom-container" class="hidden flex items-center gap-2">
+            <input type="text" id="custom-setup-input" maxlength="40" placeholder="e.g. Liquidity Sweep, Bull Flag..." class="input flex-1" aria-label="New strategy name">
+            <button type="button" data-action="save-custom-setup" class="btn bg-accentCyan text-slate-950 hover:bg-accentCyan/90">Save</button>
+            <button type="button" data-action="toggle-custom-setup" class="icon-btn" aria-label="Cancel new strategy"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+          </div>
+        </div>
+
+        <div>
+          <span class="field-label" id="emo-label">Mindset / Discipline State</span>
+          <div class="grid grid-cols-3 sm:grid-cols-6 gap-2" role="radiogroup" aria-labelledby="emo-label" id="emotion-group"></div>
+        </div>
+
+        <div>
+          <span class="field-label">Mistakes (optional)</span>
+          <div class="flex flex-wrap gap-1.5" id="mistake-group"></div>
+        </div>
+
+        <div>
+          <span class="field-label">Chart Screenshot</span>
+          <div class="flex items-center gap-3">
+            <label for="chart-screenshot-input" id="screenshot-drop" class="flex-1 border border-dashed theme-border hover:border-accentCyan/50 rounded-xl p-3 text-center cursor-pointer transition" style="background: var(--input-bg);">
+              <i class="fa-solid fa-cloud-arrow-up text-accentCyan text-sm mb-1 block" aria-hidden="true"></i>
+              <span class="text-xs theme-text-muted block" id="screenshot-filename">Click, drop, or paste a chart image</span>
+              <input type="file" id="chart-screenshot-input" accept="image/*" class="hidden">
+            </label>
+            <div id="screenshot-preview-container" class="hidden relative w-14 h-14 rounded-xl overflow-hidden border theme-border">
+              <img id="screenshot-preview-img" src="" alt="Chart screenshot preview" class="w-full h-full object-cover">
+              <button type="button" data-action="remove-screenshot" class="absolute top-0.5 right-0.5 w-5 h-5 rounded-full bg-black/70 text-white text-[10px]" aria-label="Remove screenshot"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <label for="form-notes" class="field-label">Trade Notes</label>
+          <textarea id="form-notes" rows="3" maxlength="4000" placeholder="Why you took it, execution quality, what you'd do differently..." class="input resize-y"></textarea>
+        </div>
+        <p id="form-error" class="hidden text-xs text-loss font-medium" role="alert"></p>
+      </form>
+
+      <div class="p-6 border-t theme-border flex items-center justify-end gap-3">
+        <button type="button" data-action="close-overlay" class="btn-ghost">Cancel</button>
+        <button type="submit" form="trade-form" class="btn-primary px-6 py-2.5" id="form-submit">Save Trade</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ TRADE DETAIL MODAL ============ -->
+  <div id="detail-overlay" class="overlay flex items-center justify-center p-4" data-overlay="detail" aria-hidden="true">
+    <div class="modal-box relative w-full max-w-2xl max-h-[90vh] overflow-y-auto elevated-bg border theme-border rounded-3xl shadow-2xl p-6 sm:p-8" role="dialog" aria-modal="true" aria-labelledby="detail-title">
+      <button type="button" data-action="close-overlay" class="icon-btn absolute top-5 right-5" aria-label="Close"><i class="fa-solid fa-xmark text-xs" aria-hidden="true"></i></button>
+      <div id="detail-content"></div>
+    </div>
+  </div>
+
+  <!-- ============ CALENDAR DAY MODAL ============ -->
+  <div id="day-overlay" class="overlay flex items-center justify-center p-4" data-overlay="day" aria-hidden="true">
+    <div class="modal-box relative w-full max-w-2xl max-h-[90vh] overflow-y-auto elevated-bg border theme-border rounded-3xl shadow-2xl p-6 sm:p-8" role="dialog" aria-modal="true" aria-labelledby="day-title">
+      <button type="button" data-action="close-overlay" class="icon-btn absolute top-5 right-5" aria-label="Close"><i class="fa-solid fa-xmark text-xs" aria-hidden="true"></i></button>
+      <div id="day-content"></div>
+      <div class="mt-6">
+        <label for="day-notes" class="field-label">Daily Journal (pre-market plan &amp; post-session review)</label>
+        <textarea id="day-notes" rows="5" maxlength="8000" class="input resize-y" placeholder="Market context, plan, what went well, what to improve..."></textarea>
+        <div class="flex justify-end gap-2 mt-3">
+          <button type="button" class="btn-ghost" data-action="day-log-trade"><i class="fa-solid fa-plus" aria-hidden="true"></i>Log trade on this day</button>
+          <button type="button" class="btn-primary" data-action="save-day-notes">Save Journal</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ PERFORMANCE REVIEW DECK ============ -->
+  <div id="deck-overlay" class="overlay flex items-center justify-center p-4" data-overlay="deck" aria-hidden="true">
+    <div class="modal-box relative w-full max-w-lg elevated-bg border theme-border rounded-3xl shadow-2xl p-6 sm:p-8 overflow-hidden flex flex-col min-h-[500px]" role="dialog" aria-modal="true" aria-labelledby="deck-title">
+      <div class="flex items-center justify-between gap-3 pb-4 border-b theme-border">
+        <div class="flex items-center gap-2">
+          <span class="relative flex w-2.5 h-2.5"><span class="absolute inline-flex h-full w-full rounded-full bg-accentCyan opacity-60 animate-ping"></span><span class="relative inline-flex w-2.5 h-2.5 rounded-full bg-accentCyan"></span></span>
+          <span id="deck-title" class="text-xs font-mono tracking-wider uppercase theme-text-muted">Review Deck</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <select id="deck-period" class="input py-1.5 w-auto" aria-label="Review period">
+            <option value="7D">Last 7 days</option>
+            <option value="30D">Last 30 days</option>
+            <option value="ALL">All time</option>
+          </select>
+          <button type="button" data-action="close-overlay" class="icon-btn" aria-label="Close review deck"><i class="fa-solid fa-xmark text-xs" aria-hidden="true"></i></button>
+        </div>
+      </div>
+      <div class="relative flex-1 overflow-hidden my-6">
+        <div id="carousel-track" class="flex transition-transform duration-500 ease-out h-full"></div>
+      </div>
+      <div class="flex items-center justify-between pt-4 border-t theme-border">
+        <button type="button" data-action="deck-prev" id="deck-btn-prev" class="btn-ghost disabled:opacity-40 disabled:cursor-not-allowed touch-target"><i class="fa-solid fa-chevron-left text-[10px]" aria-hidden="true"></i>Prev</button>
+        <div class="flex items-center gap-2" id="deck-dots" role="tablist" aria-label="Deck slides"></div>
+        <button type="button" data-action="deck-next" id="deck-btn-next" class="btn bg-accentViolet/20 text-accentViolet border border-accentViolet/30 hover:bg-accentViolet/30 touch-target"><span id="deck-btn-next-text">Next</span><i id="deck-btn-next-icon" class="fa-solid fa-chevron-right text-[10px]" aria-hidden="true"></i></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ SETTINGS MODAL ============ -->
+  <div id="settings-overlay" class="overlay flex items-center justify-center p-4" data-overlay="settings" aria-hidden="true">
+    <div class="modal-box relative w-full max-w-2xl max-h-[90vh] overflow-y-auto elevated-bg border theme-border rounded-3xl shadow-2xl p-6 sm:p-8" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <button type="button" data-action="close-overlay" class="icon-btn absolute top-5 right-5" aria-label="Close"><i class="fa-solid fa-xmark text-xs" aria-hidden="true"></i></button>
+      <h2 id="settings-title" class="text-lg font-bold theme-text-primary mb-1">Settings</h2>
+      <p class="text-xs theme-text-muted mb-6">Account details, risk rules, playbook and data management</p>
+
+      <form id="settings-form" class="space-y-6">
+        <fieldset class="space-y-3">
+          <legend class="text-xs font-bold uppercase tracking-wider font-mono text-accentViolet mb-2">Account</legend>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div><label for="set-account-name" class="field-label">Account name</label><input id="set-account-name" class="input" maxlength="40"></div>
+            <div><label for="set-account-id" class="field-label">Account ID / label</label><input id="set-account-id" class="input font-mono" maxlength="24"></div>
+            <div><label for="set-start-balance" class="field-label">Starting balance ($)</label><input id="set-start-balance" type="number" step="any" min="0" class="input font-mono"></div>
+            <div><label for="set-loss-limit" class="field-label">Max daily loss limit ($)</label><input id="set-loss-limit" type="number" step="any" min="0" class="input font-mono"></div>
+            <div><label for="set-default-fees" class="field-label">Default fees per trade ($)</label><input id="set-default-fees" type="number" step="any" min="0" class="input font-mono"></div>
+            <div><label for="set-default-mult" class="field-label">Default futures multiplier</label><input id="set-default-mult" type="number" step="any" min="0" class="input font-mono"></div>
+          </div>
+          <label class="flex items-center gap-2 text-xs theme-text-secondary"><input type="checkbox" id="set-auto-deck" class="accent-violet-500 w-4 h-4"> Show the review deck once per day when I open the journal</label>
+        </fieldset>
+
+        <fieldset>
+          <legend class="text-xs font-bold uppercase tracking-wider font-mono text-accentViolet mb-2">Playbook setups</legend>
+          <div id="set-strategies" class="flex flex-wrap gap-2 mb-2"></div>
+          <div class="flex gap-2"><input id="set-new-strategy" class="input" placeholder="Add a setup..." maxlength="40" aria-label="New setup name"><button type="button" class="btn-ghost" data-action="add-strategy">Add</button></div>
+        </fieldset>
+
+        <fieldset>
+          <legend class="text-xs font-bold uppercase tracking-wider font-mono text-accentViolet mb-2">Mistake tags</legend>
+          <div id="set-mistakes" class="flex flex-wrap gap-2 mb-2"></div>
+          <div class="flex gap-2"><input id="set-new-mistake" class="input" placeholder="Add a mistake tag..." maxlength="30" aria-label="New mistake tag"><button type="button" class="btn-ghost" data-action="add-mistake">Add</button></div>
+        </fieldset>
+
+        <div class="flex justify-end"><button type="submit" class="btn-primary px-6">Save Settings</button></div>
+      </form>
+
+      <div class="mt-8 pt-6 border-t theme-border">
+        <h3 class="text-xs font-bold uppercase tracking-wider font-mono text-accentViolet mb-3">Data</h3>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" class="btn-ghost" data-action="export-backup"><i class="fa-solid fa-download" aria-hidden="true"></i>Export backup (JSON)</button>
+          <label for="backup-file-input" class="btn-ghost cursor-pointer"><i class="fa-solid fa-upload" aria-hidden="true"></i>Restore backup</label>
+          <input type="file" id="backup-file-input" accept=".json,application/json" class="hidden">
+          <button type="button" class="btn-ghost" data-action="load-demo"><i class="fa-solid fa-flask" aria-hidden="true"></i>Load demo data</button>
+          <button type="button" class="btn-danger" data-action="clear-all"><i class="fa-solid fa-trash-can" aria-hidden="true"></i>Delete all trades</button>
+        </div>
+        <p class="text-[11px] theme-text-muted mt-3" id="storage-usage"></p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ CONFIRM DIALOG ============ -->
+  <div id="confirm-overlay" class="overlay flex items-center justify-center p-4" data-overlay="confirm" aria-hidden="true" style="z-index: 60;">
+    <div class="modal-box w-full max-w-sm elevated-bg border theme-border rounded-2xl shadow-2xl p-6" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-desc">
+      <h2 id="confirm-title" class="text-base font-bold theme-text-primary">Are you sure?</h2>
+      <p id="confirm-desc" class="text-xs theme-text-secondary mt-2"></p>
+      <div class="flex justify-end gap-2 mt-6">
+        <button type="button" class="btn-ghost" data-action="confirm-cancel">Cancel</button>
+        <button type="button" class="btn-danger" data-action="confirm-ok" id="confirm-ok">Delete</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ TOAST ============ -->
+  <div id="toast" class="is-hidden fixed bottom-6 right-6 left-6 sm:left-auto z-[70] glass-card border theme-border px-4 py-3 rounded-2xl shadow-2xl flex items-center gap-3" role="status" aria-live="polite">
+    <div id="toast-icon" class="w-7 h-7 rounded-xl bg-gain/20 text-gain flex items-center justify-center text-xs shrink-0"><i class="fa-solid fa-circle-check" aria-hidden="true"></i></div>
+    <div>
+      <div class="text-xs font-bold theme-text-primary" id="toast-title"></div>
+      <div class="text-[11px] theme-text-secondary" id="toast-desc"></div>
+    </div>
+  </div>
+
+  <script src="assets/vendor/chart.umd.min.js"></script>
+  <script src="assets/js/metrics.js"></script>
+  <script src="assets/js/csv.js"></script>
+  <script src="assets/js/store.js"></script>
+  <script src="assets/js/charts.js"></script>
+  <script src="assets/js/app.js"></script>
+</body>
+</html>
