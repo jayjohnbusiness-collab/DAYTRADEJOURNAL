@@ -39,6 +39,9 @@
     trades: [],
     settings: Store.loadSettings(),
     dayNotes: Store.loadDayNotes(),
+    plans: Store.load('plans', {}),
+    reviews: Store.load('reviews', {}),
+    prefs: Store.load('prefs', {}),
     view: 'today',
     range: 30,
     period: 7,
@@ -65,6 +68,40 @@
   const summary = (list) => M.summarize(list, M.num(S.settings.startingBalance));
   const hourOf = (t) => parseInt(String(t.time).split(':')[0], 10);
   const todayTrades = () => S.trades.filter((t) => t.date === todayStr());
+  const fmtStamp = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : `${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+
+  /** Monday of the week containing `d`, as YYYY-MM-DD. */
+  function weekStart(d = new Date()) {
+    const x = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    x.setDate(x.getDate() - ((x.getDay() + 6) % 7));
+    return ds(x);
+  }
+  function prevWeekStart() { const d = pdate(weekStart()); d.setDate(d.getDate() - 7); return ds(d); }
+  const weekTrades = () => S.trades.filter((t) => t.date >= weekStart());
+  const savePlans = () => Store.save('plans', S.plans);
+  const saveReviews = () => Store.save('reviews', S.reviews);
+  const savePrefs = () => Store.save('prefs', S.prefs);
+
+  /** Today is locked once the loss limit or the plan's max trades is reached. */
+  function lockState() {
+    const tl = todayTrades();
+    const net = r2(tl.reduce((a, t) => a + t.pnl, 0));
+    const limit = M.num(S.settings.dailyLossLimit);
+    const plan = S.plans[todayStr()];
+    if (limit > 0 && net <= -limit) return { locked: true, reason: `You hit your daily loss limit of ${money(limit, false)}.` };
+    if (plan && plan.maxTrades > 0 && tl.length >= plan.maxTrades) return { locked: true, reason: `You've taken ${plural(tl.length, 'trade')}, your max for today.` };
+    return { locked: false, reason: '' };
+  }
+
+  /** Suggest whether a trade followed the plan for its day. Returns { status, why }. */
+  function suggestPlan(date, setup, excludeId) {
+    const plan = S.plans[date];
+    if (!plan) return { status: null, why: 'No plan set for this day.' };
+    const n = S.trades.filter((t) => t.date === date && t.id !== excludeId).length;
+    if (plan.maxTrades > 0 && n >= plan.maxTrades) return { status: 'broke', why: `Over your max of ${plan.maxTrades} trades.` };
+    if (plan.setups && plan.setups.length && setup && !plan.setups.includes(setup)) return { status: 'broke', why: `${setup} isn't on today's setup list.` };
+    return { status: 'followed', why: 'Matches today\'s plan.' };
+  }
 
   function takeaways(list) {
     if (list.length < 3) return ['Log a few more trades to see patterns here.'];
@@ -90,9 +127,9 @@
     const when = showDate ? fmtDay(t.date, { month: 'short', day: 'numeric' }) : t.time;
     return `<button type="button" class="row" data-trade="${esc(t.id)}">
       <span class="t num">${esc(when)}</span>
-      <span class="sym">${esc(t.ticker)}${t.mistakes && t.mistakes.length ? '<span class="flag" title="Has a mistake tag"></span>' : ''}${t.screenshot ? '<svg class="icon tiny" aria-label="Has screenshot"><use href="#i-image"/></svg>' : ''}</span>
+      <span class="sym">${esc(t.ticker)}${t.mistakes && t.mistakes.length ? '<span class="flag" title="Has a mistake tag"></span>' : ''}${t.planStatus === 'broke' ? '<span class="flag warn" title="Broke plan"></span>' : ''}${t.screenshot ? '<svg class="icon tiny" aria-label="Has screenshot"><use href="#i-image"/></svg>' : ''}</span>
       <span class="side">${sideLabel(t.direction)}</span>
-      <span class="setup">${esc(t.setup)}</span>
+      <span class="setup">${esc(t.setup)}${t.history && t.history.length ? ' <span class="edited">edited</span>' : ''}</span>
       <span class="r num">${fR(t.rMultiple)}</span>
       <span class="pl num ${cls(t.pnl)}">${money(t.pnl)}</span>
     </button>`;
@@ -145,10 +182,17 @@
     $('#today-date').textContent = now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
     const { tl, net, limit, used } = limitState();
     const s = summary(tl);
+    const lk = lockState();
     const plEl = $('#today-pl');
     plEl.textContent = money(net);
     plEl.className = `hero-num num ${cls(net)}`;
-    $('#today-sub').textContent = tl.length ? `${plural(tl.length, 'trade')} · ${s.wins} won, ${s.losses} lost` : 'No trades yet today';
+    $('#hero').classList.toggle('locked', lk.locked);
+    $('#hero-label').innerHTML = lk.locked ? '<svg class="icon"><use href="#i-lock"/></svg>Done for today' : 'Net P&amp;L today';
+    $('#today-sub').innerHTML = lk.locked
+      ? `${esc(lk.reason)} <button type="button" class="link" data-act="today-journal">Write today's journal</button>`
+      : esc(tl.length ? `${plural(tl.length, 'trade')} · ${s.wins} won, ${s.losses} lost` : 'No trades yet today');
+    $$('[data-act="log"]').forEach((b) => b.classList.toggle('locked', lk.locked));
+    renderPlan();
     $('#limit-fill').style.width = `${used}%`;
     $('#limit-fill').className = used >= 100 ? 'loss' : used >= 50 ? 'warn' : '';
     $('#limit-bar').setAttribute('aria-valuenow', used.toFixed(0));
@@ -176,11 +220,12 @@
     const tips = takeaways(since(30));
     $('#today-tip').textContent = tips[1] || tips[0];
 
-    const wk = summary(since(7));
+    const wk = summary(weekTrades());
+    const done = !!S.reviews[weekStart()];
     const ready = [5, 6, 0].includes(now.getDay());
-    $('#review-pill').textContent = ready ? 'Ready' : 'In progress';
-    $('#review-pill').className = `pill${ready ? ' ready' : ''}`;
-    $('#review-sub').innerHTML = `<span class="num ${cls(wk.net)}">${money(wk.net)}</span> over ${plural(wk.count, 'trade')} in the last 7 days`;
+    $('#review-pill').textContent = done ? 'Done' : ready ? 'Ready' : 'In progress';
+    $('#review-pill').className = `pill${ready && !done ? ' ready' : ''}`;
+    $('#review-sub').innerHTML = `<span class="num ${cls(wk.net)}">${money(wk.net)}</span> over ${plural(wk.count, 'trade')} this week${ready && !done ? ' · three quick questions to answer' : ''}`;
 
     const recent = [...S.trades].sort((a, b) => ts(b) - ts(a)).slice(0, 6);
     $('#recent').innerHTML = recent.length ? recent.map((t) => tradeRow(t, true)).join('') : '<p class="empty">No trades yet. Press N or "Log trade" to add your first one.</p>';
@@ -255,9 +300,16 @@
 
   // ---------------------------------------------------------------- insights
   function renderInsights() {
-    const list = since(S.period);
+    const list = S.period === 7 ? weekTrades() : since(S.period);
     const s = summary(list);
-    $('#ins-title').textContent = S.period === 7 ? 'Weekly review' : S.period === 30 ? 'Last 30 days' : 'All time';
+    $('#ins-title').textContent = S.period === 7 ? `Weekly review · week of ${fmtDay(weekStart(), { month: 'short', day: 'numeric' })}` : S.period === 30 ? 'Last 30 days' : 'All time';
+    renderReviewForm();
+    const planRows = M.groupBy(list.filter((t) => t.planStatus), (t) => t.planStatus, ['followed', 'broke']).filter((r) => r.count);
+    $('#ins-plan').innerHTML = divRows(planRows, (r) => (r.key === 'followed' ? 'Followed plan' : 'Broke plan'));
+    const broke = planRows.find((r) => r.key === 'broke'), kept = planRows.find((r) => r.key === 'followed');
+    $('#ins-plan-lede').innerHTML = planRows.length
+      ? `${kept ? `Following your plan: <b class="num ${cls(kept.net)}">${short(kept.net)}</b>.` : ''}${broke ? ` Breaking it: <b class="num ${cls(broke.net)}">${short(broke.net)}</b>.` : ''}`
+      : 'Set a daily plan on Today. Each trade you log is then marked as following or breaking it.';
     $('#ins-kpis').innerHTML = [
       ['Net P&L', `<span class="${cls(s.net)}">${short(s.net)}</span>`, plural(s.count, 'trade')],
       ['Win rate', `${s.winRate.toFixed(0)}%`, `${s.wins} won · ${s.losses} lost`],
@@ -297,6 +349,95 @@
     $('#ins-mis-lede').innerHTML = mis.length ? `<b>${esc(mis[0].key)}</b> is your most expensive habit.` : 'No mistake tags in this period.';
   }
 
+  // ---------------------------------------------------------------- plan, lockout, weekly review
+  function renderPlan() {
+    const el = $('#plan');
+    const d = todayStr();
+    const plan = S.plans[d];
+    const rule = S.reviews[prevWeekStart()] && S.reviews[prevWeekStart()].rule ? S.reviews[prevWeekStart()].rule.trim() : '';
+    const ruleLine = rule ? `<p class="week-rule"><span>This week's rule</span>${esc(rule)}</p>` : '';
+    if (!plan) {
+      el.innerHTML = `<div class="plan-h"><div><h2>Plan for today</h2><p class="muted">Before the open: set your max trades, the setups you'll take and check your rules.</p></div><button class="btn primary" type="button" data-act="plan">Set today's plan</button></div>${ruleLine}`;
+      return;
+    }
+    const n = todayTrades().length;
+    const rules = (S.settings.rules || []).length ? S.settings.rules : Object.keys(plan.rules || {});
+    const checked = rules.filter((r) => plan.rules && plan.rules[r]).length;
+    const max = plan.maxTrades || 0;
+    const pips = max ? Array.from({ length: Math.max(max, n) }, (_, i) => `<i class="${i < n ? (i < max ? 'on' : 'over') : ''}"></i>`).join('') : '';
+    el.innerHTML = `
+      <div class="plan-h"><h2>Plan for today</h2><button class="btn quiet" type="button" data-act="plan">Edit plan</button></div>
+      ${ruleLine}
+      <div class="plan-grid">
+        <div><span>Trades</span><b class="num ${max && n >= max ? 'warn-t' : ''}">${n} / ${max || '∞'}</b>${pips ? `<div class="pips" aria-hidden="true">${pips}</div>` : ''}</div>
+        <div><span>Allowed setups</span><p>${plan.setups && plan.setups.length ? plan.setups.map(esc).join(', ') : 'Any setup'}</p></div>
+        <div><span>Rules checked</span><b class="num">${checked} / ${rules.length}</b></div>
+      </div>
+      ${plan.note ? `<p class="plan-note">${esc(plan.note)}</p>` : ''}
+      ${rules.length ? `<ul class="checklist">${rules.map((r, i) => `<li><label for="rule-${i}"><input type="checkbox" id="rule-${i}" data-rule="${esc(r)}" ${plan.rules && plan.rules[r] ? 'checked' : ''}><span>${esc(r)}</span></label></li>`).join('')}</ul>` : ''}`;
+  }
+
+  function showPlanSheet() {
+    const d = todayStr();
+    const plan = S.plans[d] || { maxTrades: 3, setups: [], rules: {}, note: '' };
+    const setups = [...new Set([...S.settings.strategies])];
+    const rules = S.settings.rules || [];
+    openSheet('plan', `Plan for ${fmtDay(d, { weekday: 'long', month: 'short', day: 'numeric' })}`, `
+      <form id="plan-form" class="stack" novalidate>
+        <div class="f-grid"><div class="f"><label for="pl-max">Max trades today</label><input id="pl-max" class="field num" inputmode="numeric" value="${esc(plan.maxTrades || '')}" placeholder="No limit" autofocus></div>
+        <div class="f"><span class="lbl">Daily loss limit</span><p class="num" style="padding:10px 0">${M.num(S.settings.dailyLossLimit) > 0 ? money(S.settings.dailyLossLimit, false) : 'Off (set in Settings)'}</p></div></div>
+        <div class="f"><span class="lbl">Setups you'll take today</span><div class="chips">${setups.map((x) => `<button type="button" class="chip" data-plan-setup="${esc(x)}" aria-pressed="${(plan.setups || []).includes(x)}">${esc(x)}</button>`).join('')}</div><small class="hint">Leave all off to allow any setup. Trades outside this list are marked as breaking the plan.</small></div>
+        <div class="f"><span class="lbl">Rules check</span>${rules.length ? `<ul class="checklist">${rules.map((r, i) => `<li><label for="pl-rule-${i}"><input type="checkbox" id="pl-rule-${i}" data-plan-rule="${esc(r)}" ${plan.rules && plan.rules[r] ? 'checked' : ''}><span>${esc(r)}</span></label></li>`).join('')}</ul>` : '<p class="muted small">Add your trading rules in Settings.</p>'}</div>
+        <div class="f"><label for="pl-note">Bias and key levels</label><textarea id="pl-note" class="field" rows="3" placeholder="e.g. Above overnight high = long bias. Levels: 21,040 / 20,980">${esc(plan.note || '')}</textarea></div>
+      </form>`,
+      `${S.plans[d] ? '<button class="btn danger" type="button" data-act="clear-plan">Remove plan</button><span class="spacer"></span>' : ''}<button class="btn" type="button" data-act="close">Cancel</button><button class="btn primary" type="button" data-act="save-plan">Save plan</button>`);
+  }
+  function savePlanSheet() {
+    const max = parseInt($('#pl-max').value, 10);
+    const rules = {};
+    $$('[data-plan-rule]').forEach((c) => { rules[c.dataset.planRule] = c.checked; });
+    S.plans[todayStr()] = {
+      maxTrades: Number.isFinite(max) && max > 0 ? max : 0,
+      setups: $$('[data-plan-setup][aria-pressed="true"]').map((b) => b.dataset.planSetup),
+      rules, note: $('#pl-note').value.trim(), savedAt: new Date().toISOString(),
+    };
+    savePlans(); closeSheet(); render(); toast('Plan saved. Trade it, not your feelings.');
+  }
+
+  function showGate(lk) {
+    openSheet('gate', 'Done for today', `
+      <div class="gate"><svg class="icon"><use href="#i-lock"/></svg><p>${esc(lk.reason)}</p></div>
+      <p class="muted">Your rules say stop here. Close the platform and review today instead.</p>
+      <p class="muted">If you already took a trade, log it so your journal stays honest. It will be marked as breaking your plan.</p>`,
+      `<button class="btn" type="button" data-act="today-journal">Write today's journal</button><span class="spacer"></span><button class="btn danger" type="button" data-act="log-anyway">I already took it, log it</button>`);
+  }
+
+  function renderReviewForm() {
+    const el = $('#ins-review');
+    if (S.period !== 7) {
+      const past = Object.entries(S.reviews).sort((a, b) => (a[0] < b[0] ? 1 : -1)).slice(0, 8);
+      el.innerHTML = past.length ? `<div class="past-reviews"><p class="lbl-s">Your weekly rules</p><ul class="hist-list">${past.map(([wk, r]) => `<li><span class="num">${esc(fmtDay(wk, { month: 'short', day: 'numeric' }))}</span>${esc(r.rule || r.cut || r.worked || '')}</li>`).join('')}</ul></div>` : '';
+      return;
+    }
+    const wk = weekStart();
+    const r = S.reviews[wk] || {};
+    el.innerHTML = `
+      <form class="review-form" id="rv-form" novalidate>
+        <div class="f"><label for="rv-worked">What worked this week?</label><textarea id="rv-worked" class="field" rows="2" placeholder="Setups, times or habits to keep">${esc(r.worked || '')}</textarea></div>
+        <div class="f"><label for="rv-cut">What should you cut?</label><textarea id="rv-cut" class="field" rows="2" placeholder="The setup, time or behaviour that cost you">${esc(r.cut || '')}</textarea></div>
+        <div class="f"><label for="rv-rule">One rule for next week</label><input id="rv-rule" class="field" maxlength="140" placeholder="It shows on Today all next week" value="${esc(r.rule || '')}"></div>
+        <div class="btn-row"><button class="btn primary" type="button" data-act="save-review">Save review</button><span class="muted small">${r.savedAt ? `Saved ${esc(fmtStamp(r.savedAt))}` : ''}</span></div>
+      </form>`;
+  }
+  function saveReview() {
+    const r = { worked: $('#rv-worked').value.trim(), cut: $('#rv-cut').value.trim(), rule: $('#rv-rule').value.trim(), savedAt: new Date().toISOString() };
+    if (!r.worked && !r.cut && !r.rule) { toast('Answer at least one question first.'); return; }
+    S.reviews[weekStart()] = r;
+    if (!saveReviews()) { toast('Could not save. Browser storage is full.', 'warn'); return; }
+    renderInsights();
+    toast(r.rule ? 'Review saved. Your rule shows on Today next week.' : 'Review saved');
+  }
+
   // ---------------------------------------------------------------- routing
   const VIEWS = ['today', 'journal', 'calendar', 'insights'];
   function render() {
@@ -325,7 +466,7 @@
     $('#sheet-foot').innerHTML = foot || '';
     $('#sheet-body').scrollTop = 0;
     if (!$('#sheet').classList.contains('open')) lastFocus = document.activeElement;
-    $('#sheet').classList.add('open'); $('#sheet').setAttribute('aria-hidden', 'false');
+    $('#sheet').classList.add('open'); $('#sheet').setAttribute('aria-hidden', 'false'); $('#sheet').inert = false;
     ['#pane', '.dock', '.rail'].forEach((s) => $(s).classList.add('dimmed'));
     Glass.setSheet(true);
     setTimeout(() => { const f = $('#sheet-body [autofocus]') || $('#sheet [data-act="close"]'); if (f) f.focus(); }, 60);
@@ -333,7 +474,8 @@
   function closeSheet() {
     if (!$('#sheet').classList.contains('open')) return;
     S.sheet = null;
-    $('#sheet').classList.remove('open'); $('#sheet').setAttribute('aria-hidden', 'true');
+    if ($('#sheet').contains(document.activeElement)) document.activeElement.blur();
+    $('#sheet').classList.remove('open'); $('#sheet').setAttribute('aria-hidden', 'true'); $('#sheet').inert = true;
     ['#pane', '.dock', '.rail'].forEach((s) => $(s).classList.remove('dimmed'));
     Glass.setSheet(false);
     if (lastFocus && lastFocus.focus) lastFocus.focus();
@@ -374,14 +516,18 @@
     openSheet('trade', `${t.ticker} · ${sideLabel(t.direction)}`, `
       <div><p class="muted">${esc(fmtDay(t.date, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }))} at ${esc(t.time)}</p>
       <div class="big-pl ${cls(t.pnl)}">${money(t.pnl)}</div><p class="num muted">${fR(t.rMultiple)}${t.riskDollars ? ` · risked ${money(t.riskDollars, false)}` : ''}</p></div>
-      <div class="chips"><span class="chip static">${esc(t.setup)}</span><span class="chip static">${esc(t.emotion)}</span>${(t.mistakes || []).map((m) => `<span class="chip static bad">${esc(m)}</span>`).join('')}</div>
+      <div class="chips"><span class="chip static">${esc(t.setup)}</span><span class="chip static">${esc(t.emotion)}</span>${t.planStatus ? `<span class="chip static${t.planStatus === 'broke' ? ' bad' : ''}">${t.planStatus === 'broke' ? 'Broke plan' : 'Followed plan'}</span>` : ''}${(t.mistakes || []).map((m) => `<span class="chip static bad">${esc(m)}</span>`).join('')}</div>
       <div class="dl">
         <div><span>Entry</span><b>${M.num(t.entry).toFixed(2)}</b></div><div><span>Exit</span><b>${M.num(t.exit).toFixed(2)}</b></div><div><span>Stop</span><b>${stop}</b></div>
         <div><span>Size</span><b>${esc(t.units)}${t.multiplier > 1 ? ` × ${esc(t.multiplier)}` : ''}</b></div><div><span>Points</span><b>${pts >= 0 ? '+' : ''}${r2(pts)}</b></div><div><span>Fees</span><b>${money(M.num(t.fees), false)}</b></div>
         <div><span>Hold</span><b>${Number.isFinite(t.holdMinutes) ? `${t.holdMinutes}m` : '—'}</b></div><div><span>Type</span><b>${esc((t.assetClass || 'STOCK').toLowerCase())}</b></div>
       </div>
       ${t.notes ? `<div><p class="lbl-s">Notes</p><p class="note">${esc(t.notes)}</p></div>` : ''}
-      ${t.screenshot ? `<div><p class="lbl-s">Chart</p><button type="button" class="shot-full" data-act="zoom" aria-label="Enlarge chart screenshot"><img src="${esc(t.screenshot)}" alt="Chart screenshot for this ${esc(t.ticker)} trade"></button></div>` : ''}`,
+      ${t.screenshot ? `<div><p class="lbl-s">Chart</p><button type="button" class="shot-full" data-act="zoom" aria-label="Enlarge chart screenshot"><img src="${esc(t.screenshot)}" alt="Chart screenshot for this ${esc(t.ticker)} trade"></button></div>` : ''}
+      ${t.createdAt || (t.history && t.history.length) ? `<div><p class="lbl-s">History${t.history && t.history.length ? ` · edited ${plural(t.history.length, 'time')}` : ''}</p><ul class="hist-list">
+        ${t.createdAt ? `<li><span class="num">${esc(fmtStamp(t.createdAt))}</span>Logged</li>` : ''}
+        ${(t.history || []).map((h) => `<li><span class="num">${esc(fmtStamp(h.at))}</span>${h.changes.map((c) => esc(describeChange(c))).join(' · ')}</li>`).join('')}
+      </ul></div>` : ''}`,
       `<button class="btn danger" type="button" data-act="delete" data-id="${esc(t.id)}">Delete</button><span class="spacer"></span><button class="btn" type="button" data-act="duplicate" data-id="${esc(t.id)}">Duplicate</button><button class="btn primary" type="button" data-act="edit" data-id="${esc(t.id)}">Edit</button>`);
   }
 
@@ -397,6 +543,11 @@
     form.mistakes = new Set(trade && !opts.duplicate ? trade.mistakes || [] : []);
     form.shot = trade && !opts.duplicate ? trade.screenshot || null : null;
     form.riskMode = trade && trade.riskMode ? trade.riskMode : 'price';
+    form.plan = editing ? trade.planStatus || null : opts.forceBroke ? 'broke' : null;
+    form.planTouched = editing ? !!trade.planStatus : !!opts.forceBroke;
+    form.forceBroke = !!opts.forceBroke;
+    form.editingId = editing ? trade.id : null;
+    form.touched = new Set();
     const now = new Date();
     const v = (x) => (x === null || x === undefined || Number.isNaN(x) ? '' : esc(x));
     const date = editing ? trade.date : opts.date || todayStr();
@@ -409,8 +560,9 @@
     openSheet('log', editing ? `Edit ${trade.ticker} trade` : opts.duplicate ? `Duplicate ${trade.ticker} trade` : 'Log trade', `
       <form id="log-form" class="stack" novalidate>
         <input type="hidden" id="lf-id" value="${editing ? esc(trade.id) : ''}">
+        ${trade ? '' : `<div class="f quick"><label for="lf-quick">Quick entry</label><input id="lf-quick" class="field num" autocomplete="off" spellcheck="false" placeholder="NQ short 21040 21010 2 stop 21050" autofocus><small class="hint" id="lf-quick-hint">Type the whole trade on one line and press Enter, or use the fields below.</small></div>`}
         <div class="f-grid">
-          <div class="f"><label for="lf-sym">Symbol</label><input id="lf-sym" class="field num upper" autocomplete="off" placeholder="NQ" value="${trade ? esc(trade.ticker) : ''}" ${trade ? '' : 'autofocus'}></div>
+          <div class="f"><label for="lf-sym">Symbol</label><input id="lf-sym" class="field num upper" autocomplete="off" placeholder="NQ" value="${trade ? esc(trade.ticker) : ''}"></div>
           <div class="f"><span class="lbl" id="lf-side-l">Side</span><div class="seg full" role="group" aria-labelledby="lf-side-l"><button type="button" data-side="LONG" aria-pressed="${form.side === 'LONG'}">Long</button><button type="button" data-side="SHORT" aria-pressed="${form.side === 'SHORT'}">Short</button></div></div>
         </div>
         <div class="f-grid three">
@@ -419,6 +571,9 @@
           <div class="f"><label for="lf-size">Size</label><input id="lf-size" class="field num" inputmode="decimal" placeholder="100" value="${trade ? v(trade.units) : ''}"></div>
         </div>
         <div class="preview"><div><span>Estimated P&amp;L</span><small id="lf-hint"></small></div><b id="lf-prev">$0.00</b></div>
+        <div class="f"><span class="lbl" id="lf-plan-l">Plan</span>
+          <div class="seg full" role="group" aria-labelledby="lf-plan-l"><button type="button" data-plan="followed" aria-pressed="false">Followed plan</button><button type="button" data-plan="broke" aria-pressed="false">Broke plan</button></div>
+          <small class="hint" id="lf-plan-hint"></small></div>
         <details class="more" id="lf-more" ${editing ? 'open' : ''}><summary><svg class="icon"><use href="#i-chev"/></svg>More details</summary>
           <div>
             <div class="f"><span class="lbl" id="lf-type-l">Type</span>
@@ -456,7 +611,12 @@
       `<button class="btn" type="button" data-act="close">Cancel</button><button class="btn primary" type="button" data-act="save">${editing ? 'Update trade' : 'Save trade'}</button>`);
 
     const f = $('#log-form');
-    f.addEventListener('input', (e) => { if (e.target.id === 'lf-sym') autoAsset(); preview(); });
+    f.addEventListener('input', (e) => {
+      if (e.target.id === 'lf-quick') { applyQuick(); return; }
+      if (e.target.id) form.touched.add(e.target.id);
+      if (e.target.id === 'lf-sym') { autoAsset(); applyPrefs(); }
+      preview(); syncPlan();
+    });
     f.addEventListener('submit', (e) => { e.preventDefault(); saveTrade(); });
     $('#lf-riskmode').addEventListener('change', (e) => { form.riskMode = e.target.value; $('#lf-risk-l').textContent = RISK_LABEL[form.riskMode]; preview(); });
     $('#lf-shot').addEventListener('change', (e) => attachImage(e.target.files[0]));
@@ -466,6 +626,86 @@
     drop.addEventListener('drop', (e) => { const file = e.dataTransfer.files[0]; if (file) attachImage(file); });
     syncAsset();
     preview();
+    syncPlan();
+  }
+
+  // ---------- release 2: plan status, quick entry, per-symbol memory ----------
+  function syncPlan() {
+    const date = $('#lf-date').value || todayStr();
+    const sug = suggestPlan(date, $('#lf-setup').value.trim(), form.editingId);
+    if (!form.planTouched) form.plan = sug.status;
+    $$('[data-plan]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.plan === form.plan));
+    $('#lf-plan-hint').textContent = form.forceBroke ? 'Logged after you were done for the day.' : form.planTouched ? (sug.status && sug.status !== form.plan ? `Suggestion was "${sug.status === 'broke' ? 'Broke plan' : 'Followed plan'}": ${sug.why}` : '') : sug.why;
+  }
+
+  /** "NQ short 21040 21010 2 stop 21050 fees 4.12" -> fields. Order of numbers: entry, exit, size. */
+  function parseQuick(text) {
+    const toks = String(text).trim().split(/\s+/).filter(Boolean);
+    if (!toks.length) return null;
+    const out = { sym: toks[0].toUpperCase() };
+    const nums = [];
+    for (let i = 1; i < toks.length; i++) {
+      const t = toks[i].toLowerCase();
+      if (/^(long|l|buy|b|bot)$/.test(t)) out.side = 'LONG';
+      else if (/^(short|s|sell|sh|sld)$/.test(t)) out.side = 'SHORT';
+      else if (/^(stop|sl|stp)$/.test(t) && toks[i + 1]) out.stop = num(toks[++i]);
+      else if (/^(fee|fees|comm)$/.test(t) && toks[i + 1]) out.fees = num(toks[++i]);
+      else if (/^x\d/.test(t)) out.size = num(t.slice(1));
+      else if (Number.isFinite(num(t))) nums.push(num(t));
+    }
+    if (nums.length > 0) out.entry = nums[0];
+    if (nums.length > 1) out.exit = nums[1];
+    if (nums.length > 2 && out.size === undefined) out.size = nums[2];
+    return out;
+  }
+  function applyQuick() {
+    const q = parseQuick($('#lf-quick').value);
+    const hint = $('#lf-quick-hint');
+    if (!q) { hint.textContent = 'Type the whole trade on one line and press Enter, or use the fields below.'; return; }
+    $('#lf-sym').value = q.sym;
+    if (q.side) { form.side = q.side; $$('[data-side]').forEach((x) => x.setAttribute('aria-pressed', x.dataset.side === q.side)); }
+    $('#lf-entry').value = q.entry ?? '';
+    $('#lf-exit').value = q.exit ?? '';
+    if (q.size !== undefined) { $('#lf-size').value = q.size; form.touched.add('lf-size'); } else if (!form.touched.has('lf-size')) $('#lf-size').value = '';
+    if (Number.isFinite(q.stop)) { form.riskMode = 'price'; $('#lf-riskmode').value = 'price'; $('#lf-risk-l').textContent = RISK_LABEL.price; $('#lf-risk').value = q.stop; }
+    if (Number.isFinite(q.fees)) $('#lf-fees').value = q.fees;
+    autoAsset(); applyPrefs(); preview(); syncPlan();
+    const parts = [q.sym, q.side ? sideLabel(q.side) : 'side?', q.entry ?? 'entry?', q.exit ?? 'exit?', `size ${$('#lf-size').value || '?'}`];
+    if (Number.isFinite(q.stop)) parts.push(`stop ${q.stop}`);
+    hint.textContent = `Read as: ${parts.join(' · ')}`;
+  }
+  /** Re-use the last size, setup and contract settings for a symbol you've traded before. */
+  function applyPrefs() {
+    if (form.editingId) return;
+    const sym = $('#lf-sym').value.trim().toUpperCase();
+    const pref = S.prefs[sym];
+    if (!pref) return;
+    const used = [];
+    if (!form.touched.has('lf-size') && !$('#lf-size').value && pref.units) { $('#lf-size').value = pref.units; used.push('size'); }
+    if (!form.touched.has('lf-setup') && pref.setup) { $('#lf-setup').value = pref.setup; used.push('setup'); }
+    if (pref.asset && !form.assetAuto && form.asset !== pref.asset) { form.asset = pref.asset; syncAsset(); }
+    if (pref.asset === 'FUTURES' && pref.multiplier && !form.touched.has('lf-mult')) $('#lf-mult').value = pref.multiplier;
+    if (used.length) $('#lf-hint').textContent = `${$('#lf-hint').textContent ? `${$('#lf-hint').textContent} · ` : ''}Using your last ${sym} ${used.join(' and ')}`;
+  }
+
+  const TRACKED = [['ticker', 'Symbol'], ['direction', 'Side'], ['date', 'Date'], ['time', 'Time'], ['entry', 'Entry'], ['exit', 'Exit'], ['units', 'Size'],
+    ['multiplier', '$/point'], ['fees', 'Fees'], ['riskValue', 'Stop/risk'], ['holdMinutes', 'Hold'], ['setup', 'Setup'], ['emotion', 'Mindset'],
+    ['mistakes', 'Mistakes'], ['planStatus', 'Plan'], ['notes', 'Notes'], ['screenshot', 'Screenshot'], ['pnl', 'P&L']];
+  function diffTrade(a, b) {
+    const out = [];
+    for (const [k, label] of TRACKED) {
+      let x = a[k], y = b[k];
+      if (k === 'mistakes') { x = (x || []).join(', '); y = (y || []).join(', '); }
+      if (k === 'screenshot') { x = x ? 'attached' : 'none'; y = y ? 'attached' : 'none'; }
+      if (String(x ?? '') !== String(y ?? '')) out.push({ field: k, label, from: x ?? '', to: y ?? '' });
+    }
+    return out;
+  }
+  function describeChange(c) {
+    if (c.field === 'notes') return 'Notes edited';
+    if (c.field === 'pnl') return `P&L ${money(+c.from || 0)} → ${money(+c.to || 0)}`;
+    if (c.field === 'planStatus') return `Plan ${c.from || 'unset'} → ${c.to || 'unset'}`;
+    return `${c.label} ${c.from === '' ? '—' : c.from} → ${c.to === '' ? '—' : c.to}`;
   }
 
   /** Typing a known futures root (NQ, MES, CLZ5...) switches the form to futures with the right $/point. */
@@ -564,7 +804,17 @@
       riskMode: risk ? form.riskMode : null, riskValue: risk ? rv : null, riskDollars: risk ? risk.dollarRisk : null, rMultiple: r,
       holdMinutes: Number.isFinite(hold) && hold >= 0 ? hold : null,
       setup, emotion: form.mood, mistakes: [...form.mistakes], notes: $('#lf-notes').value.trim(), screenshot: form.shot,
+      planStatus: form.plan || null,
     };
+    const stamp = new Date().toISOString();
+    if (existing) {
+      const changes = diffTrade(existing, trade);
+      trade.history = [...(existing.history || []), ...(changes.length ? [{ at: stamp, changes }] : [])].slice(-30);
+      trade.createdAt = existing.createdAt || null;
+    } else {
+      trade.createdAt = stamp;
+      trade.history = [];
+    }
 
     const prev = S.trades;
     S.trades = existing ? S.trades.map((t) => (t.id === existing.id ? trade : t)) : [trade, ...S.trades];
@@ -578,6 +828,8 @@
       toast(`${existing ? 'Updated' : 'Saved'} ${sym} ${sideLabel(form.side).toLowerCase()} · ${money(net)}`);
     }
     if (!S.settings.strategies.includes(setup) && setup !== 'Unspecified') { S.settings.strategies = [...S.settings.strategies, setup]; persistSettings(); }
+    S.prefs[sym] = { units: base.units, setup, asset: form.asset, multiplier: base.multiplier };
+    savePrefs();
     closeSheet();
     render();
     afterSave(trade);
@@ -585,8 +837,8 @@
 
   function afterSave(trade) {
     if (trade.date !== todayStr()) return;
-    const { used, limit } = limitState();
-    if (limit > 0 && used >= 100) setTimeout(() => toast('Daily loss limit reached. Stop trading for today and protect your capital.', 'warn'), 400);
+    const lk = lockState();
+    if (lk.locked) setTimeout(() => toast(`Done for today. ${lk.reason}`, 'warn'), 400);
   }
 
   // ---------------------------------------------------------------- day sheet
@@ -615,6 +867,8 @@
         </div>
         <div class="f"><span class="lbl">Playbook setups</span><div class="chips" id="st-setups">${s.strategies.map((x) => pill(x, 'data-rm-setup')).join('')}</div>
           <div class="add-row"><input id="st-new-setup" class="field" placeholder="Add a setup" maxlength="40" aria-label="New setup"><button class="btn" type="button" data-act="add-setup">Add</button></div></div>
+        <div class="f"><span class="lbl">Trading rules (your daily checklist)</span><div class="chips" id="st-rules">${(s.rules || []).map((x) => pill(x, 'data-rm-rule')).join('')}</div>
+          <div class="add-row"><input id="st-new-rule" class="field" placeholder="Add a rule" maxlength="80" aria-label="New trading rule"><button class="btn" type="button" data-act="add-rule">Add</button></div></div>
         <div class="f"><span class="lbl">Mistake tags</span><div class="chips" id="st-mistakes">${s.mistakeTags.map((x) => pill(x, 'data-rm-mistake')).join('')}</div>
           <div class="add-row"><input id="st-new-mistake" class="field" placeholder="Add a mistake tag" maxlength="30" aria-label="New mistake tag"><button class="btn" type="button" data-act="add-mistake">Add</button></div></div>
       </form>
@@ -635,11 +889,12 @@
     try { Object.keys(localStorage).filter((k) => k.startsWith('zenith')).forEach((k) => { bytes += (localStorage.getItem(k) || '').length * 2; }); } catch (e) { /* storage blocked */ }
     $('#st-usage').textContent = `${plural(S.trades.length, 'trade')} stored · about ${(bytes / 1048576).toFixed(2)} MB used of the ~5 MB browsers allow.`;
     $('#backup-input').addEventListener('change', (e) => { restoreBackup(e.target.files[0]); e.target.value = ''; });
-    ['#st-new-setup', '#st-new-mistake'].forEach((sel) => $(sel).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addTag(sel === '#st-new-setup' ? 'strategies' : 'mistakeTags', sel); } }));
+    [['#st-new-setup', 'strategies'], ['#st-new-mistake', 'mistakeTags'], ['#st-new-rule', 'rules']].forEach(([sel, key]) => $(sel).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addTag(key, sel); } }));
   }
   function addTag(key, sel) {
     const input = $(sel); const v = input.value.trim(); if (!v) return;
-    if (!S.settings[key].includes(v)) S.settings[key] = [...S.settings[key], v];
+    const cur = S.settings[key] || [];
+    if (!cur.includes(v)) S.settings[key] = [...cur, v];
     persistSettings(); input.value = '';
     const scroll = $('#sheet-body').scrollTop; showSettings(); $('#sheet-body').scrollTop = scroll;
   }
@@ -660,7 +915,8 @@
       try { data = Store.parseBackup(reader.result); } catch (e) { toast(`Restore failed: ${e.message}`, 'warn'); return; }
       confirmInSheet(`Replace ${plural(S.trades.length, 'trade')} with ${plural(data.trades.length, 'trade')} from the backup?`, 'Restore', () => {
         S.trades = data.trades; S.settings = { ...Store.DEFAULT_SETTINGS, ...data.settings }; S.dayNotes = data.dayNotes;
-        persistTrades(); persistSettings(); Store.saveDayNotes(S.dayNotes);
+        S.plans = data.plans; S.reviews = data.reviews; S.prefs = data.prefs;
+        persistTrades(); persistSettings(); Store.saveDayNotes(S.dayNotes); savePlans(); saveReviews(); savePrefs();
         closeSheet(); render(); toast(`Backup restored · ${plural(data.trades.length, 'trade')}`);
       });
     };
@@ -668,20 +924,66 @@
   }
 
   // ---------------------------------------------------------------- CSV
-  function importCSV(file) {
+  const IMPORT_HELP = [
+    'Zenith recognises Tradovate, NinjaTrader and fill-by-fill broker files, and falls back to one row per trade.',
+    'Use the Performance report export, which has one row per round trip with buy and sell prices.',
+    'Export the Trades list from Trade Performance. Commission and entry and exit times are read too.',
+    'Export the account statement. Zenith finds the trade history section and joins partial fills into trades.',
+    'Use a Trades report or Flex query with Symbol, Date/Time, Quantity, T. Price and Comm/Fee.',
+    'Export your filled orders. Cancelled and unfilled orders are skipped.',
+    'One row per execution: symbol, time, side or signed quantity, quantity and price. Partial fills are joined into trades.',
+    'One row per finished trade: symbol, entry, exit and size, or a P&L column. Zenith\'s own export uses this layout.',
+  ];
+  const imp = { text: null, name: '', result: null, fresh: [] };
+  function showImport() {
+    imp.text = null; imp.result = null; imp.fresh = [];
+    openSheet('import', 'Import trades', `
+      <div class="f"><label for="im-format">File type</label><select id="im-format" class="field">${Csv.FORMATS.map((f, i) => `<option value="${i}">${esc(f.label)}</option>`).join('')}</select><small class="hint" id="im-help">${esc(IMPORT_HELP[0])}</small></div>
+      <div class="f"><span class="lbl">CSV file</span><label class="drop" for="im-file" id="im-drop"><svg class="icon"><use href="#i-up"/></svg><span id="im-name">Choose or drop a .csv file</span></label><input type="file" id="im-file" accept=".csv,text/csv,text/plain" hidden></div>
+      <div id="im-result" class="stack"></div>`,
+      `<button class="btn" type="button" data-act="close">Cancel</button><button class="btn primary" type="button" data-act="do-import" id="im-go" disabled>Import</button>`);
+    $('#im-format').addEventListener('change', (e) => { $('#im-help').textContent = IMPORT_HELP[+e.target.value] || ''; parseImport(); });
+    $('#im-file').addEventListener('change', (e) => readImport(e.target.files[0]));
+    const drop = $('#im-drop');
+    ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); }));
+    ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
+    drop.addEventListener('drop', (e) => { const f = e.dataTransfer.files[0]; if (f) readImport(f); });
+  }
+  function readImport(file) {
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => {
-      const { trades, skipped, errors } = Csv.importTrades(reader.result);
-      if (!trades.length) { toast(errors[0] || 'No trades found in that file.', 'warn'); return; }
-      mergeImported(trades, skipped);
-    };
+    reader.onload = () => { imp.text = reader.result; imp.name = file.name; $('#im-name').textContent = file.name; parseImport(); };
     reader.readAsText(file);
   }
+  const tradeSig = (t) => [t.date, t.time, t.ticker, t.direction, t.entry, t.exit, t.units].join('|');
+  function parseImport() {
+    if (!imp.text) return;
+    const fmt = Csv.FORMATS[+$('#im-format').value] || Csv.FORMATS[0];
+    const res = Csv.importTrades(imp.text, { format: fmt.id });
+    const have = new Set(S.trades.map(tradeSig));
+    imp.fresh = res.trades.filter((t) => !have.has(tradeSig(t)));
+    imp.result = res;
+    const dupes = res.trades.length - imp.fresh.length;
+    const notes = [];
+    if (dupes) notes.push(`${plural(dupes, 'trade')} already in your journal will be skipped.`);
+    if (res.skipped) notes.push(`${plural(res.skipped, 'row')} couldn't be read${res.errors[0] ? `, for example: ${res.errors[0]}` : '.'}`);
+    if (res.open && res.open.length) notes.push(`Still open at the end of the file, not imported: ${res.open.map((o) => `${o.symbol} ${o.qty > 0 ? '+' : ''}${o.qty}`).join(', ')}.`);
+    const net = r2(imp.fresh.reduce((a, t) => a + t.pnl, 0));
+    $('#im-result').innerHTML = res.trades.length ? `
+      <div class="preview"><div><span>Read as a ${esc(Csv.FORMAT_NAMES[res.format] || res.format)} file</span><small>${plural(imp.fresh.length, 'new trade')}</small></div><b class="num ${cls(net)}">${money(net)}</b></div>
+      ${notes.length ? `<ul class="notes">${notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}
+      <div class="rows">${imp.fresh.slice(0, 6).map((t) => tradeRow(t, true)).join('')}</div>
+      ${imp.fresh.length > 6 ? `<p class="muted small">and ${plural(imp.fresh.length - 6, 'more trade')}</p>` : ''}`
+      : `<p class="err">No trades found. ${esc(res.errors[0] || 'Try choosing the file type above.')}</p>${notes.length ? `<ul class="notes">${notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}`;
+    $$('#im-result .row').forEach((r) => r.removeAttribute('data-trade'));
+    const go = $('#im-go');
+    go.disabled = !imp.fresh.length;
+    go.textContent = imp.fresh.length ? `Import ${plural(imp.fresh.length, 'trade')}` : 'Import';
+  }
   function mergeImported(trades, skipped = 0) {
-    const sig = (t) => [t.date, t.time, t.ticker, t.direction, t.entry, t.exit, t.units].join('|');
-    const have = new Set(S.trades.map(sig));
-    const fresh = trades.filter((t) => !have.has(sig(t)));
+    const have = new Set(S.trades.map(tradeSig));
+    const stamp = new Date().toISOString();
+    const fresh = trades.filter((t) => !have.has(tradeSig(t))).map((t) => ({ ...t, createdAt: stamp, history: [], notes: t.notes || 'Imported from CSV.' }));
     const dupes = trades.length - fresh.length;
     fresh.forEach((t) => { if (t.setup && !S.settings.strategies.includes(t.setup)) S.settings.strategies.push(t.setup); });
     S.trades = [...fresh, ...S.trades];
@@ -706,7 +1008,15 @@
 
   // ---------------------------------------------------------------- events
   const actions = {
-    log: () => showLog(null),
+    log: () => { const lk = lockState(); if (lk.locked) showGate(lk); else showLog(null); },
+    'log-anyway': () => showLog(null, { forceBroke: true }),
+    plan: () => showPlanSheet(),
+    'save-plan': () => savePlanSheet(),
+    'clear-plan': () => confirmInSheet("Remove today's plan?", 'Remove', () => { delete S.plans[todayStr()]; savePlans(); closeSheet(); render(); toast('Plan removed'); }),
+    'today-journal': () => showDay(todayStr()),
+    'save-review': () => saveReview(),
+    'do-import': () => { if (!imp.fresh.length) return; closeSheet(); mergeImported(imp.fresh, imp.result ? imp.result.skipped : 0); },
+    'add-rule': () => addTag('rules', '#st-new-rule'),
     close: closeSheet,
     save: saveTrade,
     theme: toggleTheme,
@@ -730,8 +1040,8 @@
       if (!Store.saveDayNotes(S.dayNotes)) { toast('Could not save. Browser storage is full.', 'warn'); return; }
       closeSheet(); render(); toast('Journal entry saved');
     },
-    'log-on-day': (el) => showLog(null, { date: el.dataset.day }),
-    import: () => $('#csv-input').click(),
+    'log-on-day': (el) => (el.dataset.day === todayStr() ? actions.log() : showLog(null, { date: el.dataset.day })),
+    import: () => showImport(),
     'export-csv': () => {
       const list = journalList();
       if (!list.length) { toast('No trades match the current filters.'); return; }
@@ -753,11 +1063,12 @@
       const demo = Store.generateDemoTrades().filter((d) => !S.trades.some((t) => t.id === d.id));
       S.trades = [...demo, ...S.trades]; persistTrades(); closeSheet(); render(); toast(`Added ${plural(demo.length, 'sample trade')}`);
     }),
-    wipe: () => confirmInSheet(`Permanently delete all ${plural(S.trades.length, 'trade')} and journal entries?`, 'Delete everything', () => {
-      S.trades = []; S.dayNotes = {}; persistTrades(); Store.saveDayNotes(S.dayNotes); closeSheet(); render(); toast('Journal cleared');
+    wipe: () => confirmInSheet(`Permanently delete all ${plural(S.trades.length, 'trade')}, journal entries, plans and reviews?`, 'Delete everything', () => {
+      S.trades = []; S.dayNotes = {}; S.plans = {}; S.reviews = {};
+      persistTrades(); Store.saveDayNotes(S.dayNotes); savePlans(); saveReviews(); closeSheet(); render(); toast('Journal cleared');
     }),
   };
-  const backupText = () => Store.backup(S.trades, S.settings, S.dayNotes);
+  const backupText = () => Store.backup(S.trades, S.settings, S.dayNotes, { plans: S.plans, reviews: S.reviews, prefs: S.prefs });
 
   const pressHandlers = [
     ['[data-range]', (b) => { S.range = +b.dataset.range; $$('[data-range]').forEach((x) => x.setAttribute('aria-pressed', x === b)); equitySVG(since(S.range)); }],
@@ -768,6 +1079,9 @@
     ['[data-mood]', (b) => { form.mood = b.dataset.mood; $$('[data-mood]').forEach((x) => x.setAttribute('aria-pressed', x === b)); }],
     ['[data-mistake]', (b) => { const k = b.dataset.mistake; if (form.mistakes.has(k)) form.mistakes.delete(k); else form.mistakes.add(k); b.setAttribute('aria-pressed', form.mistakes.has(k)); }],
     ['[data-rm-setup]', (b) => { S.settings.strategies = S.settings.strategies.filter((x) => x !== b.dataset.rmSetup); persistSettings(); b.closest('.chip').remove(); }],
+    ['[data-plan]', (b) => { form.plan = form.plan === b.dataset.plan ? null : b.dataset.plan; form.planTouched = true; syncPlan(); }],
+    ['[data-plan-setup]', (b) => b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true')],
+    ['[data-rm-rule]', (b) => { S.settings.rules = (S.settings.rules || []).filter((x) => x !== b.dataset.rmRule); persistSettings(); b.closest('.chip').remove(); }],
     ['[data-rm-mistake]', (b) => { S.settings.mistakeTags = S.settings.mistakeTags.filter((x) => x !== b.dataset.rmMistake); persistSettings(); b.closest('.chip').remove(); }],
     ['[data-trade]', (b) => showTrade(b.dataset.trade)],
     ['[data-day]', (b) => showDay(b.dataset.day)],
@@ -783,6 +1097,7 @@
     const open = $('#sheet').classList.contains('open');
     if (e.key === 'Escape' && open) { e.preventDefault(); closeSheet(); return; }
     if (open && e.key === 'Enter' && e.target.tagName === 'INPUT' && e.target.closest('#log-form') && e.target.type !== 'file') { e.preventDefault(); saveTrade(); return; }
+    if (open && e.key === 'Enter' && e.target.tagName === 'INPUT' && e.target.closest('#plan-form')) { e.preventDefault(); savePlanSheet(); return; }
     if (open && e.key === 'Tab') {
       const f = $$('#sheet button, #sheet input:not([type="hidden"]), #sheet select, #sheet textarea, #sheet summary, #sheet label.drop').filter((n) => n.offsetParent !== null && !n.hidden);
       if (!f.length) return;
@@ -804,7 +1119,13 @@
   $('#f-side').addEventListener('change', (e) => { S.filters.side = e.target.value; renderJournal(); });
   $('#f-from').addEventListener('change', (e) => { S.filters.from = e.target.value; renderJournal(); });
   $('#f-to').addEventListener('change', (e) => { S.filters.to = e.target.value; renderJournal(); });
-  $('#csv-input').addEventListener('change', (e) => { importCSV(e.target.files[0]); e.target.value = ''; });
+  document.addEventListener('change', (e) => {
+    const box = e.target.closest && e.target.closest('[data-rule]');
+    if (!box) return;
+    const plan = S.plans[todayStr()]; if (!plan) return;
+    plan.rules = { ...(plan.rules || {}), [box.dataset.rule]: box.checked };
+    savePlans(); renderPlan();
+  });
   window.addEventListener('hashchange', () => setView(location.hash.slice(1)));
   let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (S.view === 'today') equitySVG(since(S.range)); }, 120); });
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { Glass.refresh(); render(); });
@@ -815,6 +1136,7 @@
 
   // ---------------------------------------------------------------- init
   function init() {
+    $('#sheet').inert = true;
     applySavedTheme();
     Glass.refresh();
     const saved = Store.loadTrades();

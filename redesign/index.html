@@ -32,6 +32,7 @@
   <symbol id="i-image" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="m20 16-4.5-4.5L7 20"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></symbol>
   <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 20V9M7 14l5-5 5 5M5 4h14"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/></symbol>
 </svg>
 
 <div class="app" id="app">
@@ -79,6 +80,8 @@
           </div>
         </div>
 
+        <div class="plan" id="plan"></div>
+
         <div class="sec">
           <div class="sec-h">
             <h2>Equity</h2>
@@ -113,7 +116,6 @@
           <div class="head-actions">
             <button class="btn" type="button" data-act="import"><svg class="icon"><use href="#i-up"/></svg>Import CSV</button>
             <button class="btn" type="button" data-act="export-csv"><svg class="icon"><use href="#i-down"/></svg>Export</button>
-            <input type="file" id="csv-input" accept=".csv,text/csv" hidden>
           </div>
         </div>
         <div class="toolbar">
@@ -168,6 +170,7 @@
           <div class="sec-h"><h2 id="ins-title">Weekly review</h2></div>
           <div class="kpis" id="ins-kpis"></div>
           <ul class="takeaways" id="ins-takeaways"></ul>
+          <div id="ins-review"></div>
         </div>
         <div class="rule"></div>
         <div class="grid2">
@@ -177,6 +180,7 @@
           <div class="sec"><h2>Outcomes in R</h2><p class="lede" id="ins-r-lede"></p><div class="hist" id="ins-r"></div></div>
           <div class="sec"><h2>Symbols</h2><p class="lede" id="ins-sym-lede"></p><div class="drows" id="ins-syms"></div></div>
           <div class="sec"><h2>Mistakes</h2><p class="lede" id="ins-mis-lede"></p><div class="drows" id="ins-mis"></div></div>
+          <div class="sec"><h2>Plan discipline</h2><p class="lede" id="ins-plan-lede"></p><div class="drows" id="ins-plan"></div></div>
         </div>
       </section>
     </div>
