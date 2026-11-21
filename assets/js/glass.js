@@ -20,7 +20,7 @@ window.ZGlass = (() => {
   if (opaqueQuery.addEventListener) opaqueQuery.addEventListener('change', syncOpaque);
   let gl = null;
   try { gl = canvas.getContext('webgl2', { antialias: false, alpha: false, preserveDrawingBuffer: false }); } catch (e) { gl = null; }
-  if (!gl) { document.documentElement.classList.add('no-gl'); return { ok: false, refresh() {}, setSheet() {} }; }
+  if (!gl) { document.documentElement.classList.add('no-gl'); return { ok: false, refresh() {}, setSheet() {}, setPattern() { return false; } }; }
 
   const VS = `#version 300 es
   in vec2 a; void main(){ gl_Position = vec4(a, 0.0, 1.0); }`;
@@ -30,6 +30,7 @@ window.ZGlass = (() => {
   precision highp float;
   uniform vec2 u_res; uniform float u_dpr; uniform float u_time;
   uniform vec3 u_base, u_c1, u_c2, u_c3, u_line; uniform float u_lineA;
+  uniform sampler2D u_pat; uniform float u_usePat;   // Pattern Craft background (see patterns.js)
   out vec4 o;
   float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
   float price(float x, float t){
@@ -39,6 +40,11 @@ window.ZGlass = (() => {
     vec2 fc = gl_FragCoord.xy / u_dpr;
     vec2 p = vec2(fc.x, u_res.y - fc.y);
     vec2 uv = p / u_res;
+    if (u_usePat > 0.5) {
+      // Image rows run top to bottom, matching DOM y.
+      o = vec4(texture(u_pat, uv).rgb + (hash(p) - 0.5) / 255.0, 1.0);
+      return;
+    }
     float t = u_time;
     vec3 col = u_base;
     float m = max(u_res.x, u_res.y);
@@ -234,7 +240,7 @@ window.ZGlass = (() => {
   }
   let P;
   try { P = { bg: program(FS_BG), blur: program(FS_BLUR), main: program(FS_MAIN) }; }
-  catch (e) { console.warn('Liquid glass disabled:', e); document.documentElement.classList.add('no-gl'); return { ok: false, refresh() {}, setSheet() {} }; }
+  catch (e) { console.warn('Liquid glass disabled:', e); document.documentElement.classList.add('no-gl'); return { ok: false, refresh() {}, setSheet() {}, setPattern() { return false; } }; }
 
   const vbo = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
@@ -331,6 +337,8 @@ window.ZGlass = (() => {
     gl.uniform2f(u.u_res, W, H); gl.uniform1f(u.u_dpr, dpr); gl.uniform1f(u.u_time, time);
     gl.uniform3fv(u.u_base, colors.base); gl.uniform3fv(u.u_c1, colors.c1); gl.uniform3fv(u.u_c2, colors.c2); gl.uniform3fv(u.u_c3, colors.c3);
     gl.uniform3fv(u.u_line, colors.line); gl.uniform1f(u.u_lineA, colors.lineA);
+    gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, patTex); gl.uniform1i(u.u_pat, 2);
+    gl.uniform1f(u.u_usePat, patReady ? 1 : 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
     // 2) frosted copy: separable gaussian at quarter resolution, two rounds
@@ -363,6 +371,28 @@ window.ZGlass = (() => {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
+  // Pattern texture: an image of the active Pattern Craft background.
+  const patTex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, patTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  let patReady = false;
+  /** Use `img` as the scene (null = animated ambient scene). Returns false if the browser refuses the image. */
+  function setPattern(img) {
+    if (!img) { patReady = false; return true; }
+    gl.bindTexture(gl.TEXTURE_2D, patTex);
+    try {
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+    } catch (e) {
+      patReady = false;   // e.g. Safari treats SVG foreignObject images as tainted
+      return false;
+    }
+    patReady = true;
+    return true;
+  }
+
   resize(); readTheme();
   window.addEventListener('resize', resize);
   requestAnimationFrame(frame);
@@ -370,5 +400,6 @@ window.ZGlass = (() => {
     ok: true,
     refresh() { readTheme(); },
     setSheet(open) { sheetOpen = open; },
+    setPattern,
   };
 })();

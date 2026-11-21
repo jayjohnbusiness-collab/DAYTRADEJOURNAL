@@ -8,7 +8,8 @@
   const M = window.ZMetrics;
   const Csv = window.ZCsv;
   const Store = window.ZStore;
-  const Glass = window.ZGlass || { refresh() {}, setSheet() {} };
+  const Glass = window.ZGlass || { refresh() {}, setSheet() {}, setPattern() { return false; } };
+  const Patterns = window.ZPatterns;
 
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -868,6 +869,13 @@
         <div class="f"><span class="lbl" id="st-appear-l">Appearance</span>
           <div class="seg full" role="group" aria-labelledby="st-appear-l">${['system', 'light', 'dark'].map((m) => `<button type="button" data-appearance="${m}" aria-pressed="${currentAppearance() === m}">${m === 'system' ? 'Match system' : m === 'light' ? 'Light' : 'Dark'}</button>`).join('')}</div>
           <label class="check"><input type="checkbox" id="st-opaque" ${S.settings.opaque ? 'checked' : ''}> <span>Reduce transparency (solid panels instead of glass)</span></label></div>
+        <div class="f"><span class="lbl" id="st-bg-l">Background</span>
+          <div class="bg-swatches" role="group" aria-labelledby="st-bg-l">${Patterns.PRESETS.map((pr) => {
+            const ids = pr[effectiveMode()];
+            const layers = ids ? Patterns.layerCss(ids, effectiveMode()).map((css) => `<i style="${esc(css)}"></i>`).join('') : '';
+            return `<button type="button" class="bg-swatch" data-bg="${pr.id}" aria-pressed="${currentBg() === pr.id}"><span class="sw${ids ? '' : ' ambient'}">${layers}</span>${esc(pr.label)}</button>`;
+          }).join('')}</div>
+          <small class="hint">Patterns from Pattern Craft. The glass panels refract the background you pick.</small></div>
         <div class="f"><span class="lbl">Playbook setups</span><div class="chips" id="st-setups">${s.strategies.map((x) => pill(x, 'data-rm-setup')).join('')}</div>
           <div class="add-row"><input id="st-new-setup" class="field" placeholder="Add a setup" maxlength="40" aria-label="New setup"><button class="btn" type="button" data-act="add-setup">Add</button></div></div>
         <div class="f"><span class="lbl">Trading rules (your daily checklist)</span><div class="chips" id="st-rules">${(s.rules || []).map((x) => pill(x, 'data-rm-rule')).join('')}</div>
@@ -1013,18 +1021,45 @@
     const root = document.documentElement;
     if (mode === 'system') { delete root.dataset.theme; Store.setTheme('system'); }
     else { root.dataset.theme = mode; Store.setTheme(mode); }
-    Glass.refresh(); render();
+    Glass.refresh(); applyBackground(); render();
   }
   function applyOpaque() {
     const sys = matchMedia('(prefers-reduced-transparency: reduce), (prefers-contrast: more)').matches;
     document.documentElement.classList.toggle('opaque-ui', !!S.settings.opaque || sys);
   }
+  // ---------- Pattern Craft background ----------
+  const effectiveMode = () => {
+    const t = document.documentElement.dataset.theme;
+    return t ? t : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  };
+  const currentBg = () => S.settings.background || Patterns.DEFAULT_PRESET;
+  let bgToken = 0;
+  function applyBackground() {
+    const pr = Patterns.preset(currentBg());
+    const mode = effectiveMode();
+    const ids = pr[mode];
+    const host = $('#pattern-bg');
+    // CSS copy: shown whenever the WebGL scene is off (no WebGL, reduced transparency, refused image).
+    host.innerHTML = ids ? Patterns.layerCss(ids, mode).map((css) => `<div style="${esc(css)}"></div>`).join('') : '';
+    if (!ids) { Glass.setPattern(null); document.documentElement.classList.remove('pattern-css'); return; }
+    const token = ++bgToken;
+    const scale = Math.min(window.devicePixelRatio || 1, 1.75);
+    const img = new Image();
+    img.onload = () => {
+      if (token !== bgToken) return;
+      const ok = Glass.setPattern(img);
+      document.documentElement.classList.toggle('pattern-css', !ok);
+    };
+    img.onerror = () => { if (token === bgToken) { Glass.setPattern(null); document.documentElement.classList.add('pattern-css'); } };
+    img.src = Patterns.svgDataUrl(ids, mode, window.innerWidth, window.innerHeight, scale);
+  }
+
   function toggleTheme() {
     const root = document.documentElement;
     const dark = root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
     root.dataset.theme = dark ? 'light' : 'dark';
     Store.setTheme(root.dataset.theme);
-    Glass.refresh(); render();
+    Glass.refresh(); applyBackground(); render();
   }
 
   // ---------------------------------------------------------------- events
@@ -1100,7 +1135,15 @@
     ['[data-mood]', (b) => { form.mood = b.dataset.mood; $$('[data-mood]').forEach((x) => x.setAttribute('aria-pressed', x === b)); }],
     ['[data-mistake]', (b) => { const k = b.dataset.mistake; if (form.mistakes.has(k)) form.mistakes.delete(k); else form.mistakes.add(k); b.setAttribute('aria-pressed', form.mistakes.has(k)); }],
     ['[data-rm-setup]', (b) => { S.settings.strategies = S.settings.strategies.filter((x) => x !== b.dataset.rmSetup); persistSettings(); b.closest('.chip').remove(); }],
-    ['[data-appearance]', (b) => { setAppearance(b.dataset.appearance); $$('[data-appearance]').forEach((x) => x.setAttribute('aria-pressed', x === b)); }],
+    ['[data-bg]', (b) => {
+      S.settings.background = b.dataset.bg; persistSettings(); applyBackground();
+      $$('[data-bg]').forEach((x) => x.setAttribute('aria-pressed', x === b));
+    }],
+    ['[data-appearance]', (b) => {
+      setAppearance(b.dataset.appearance);
+      $$('[data-appearance]').forEach((x) => x.setAttribute('aria-pressed', x === b));
+      const scroll = $('#sheet-body').scrollTop; showSettings(); $('#sheet-body').scrollTop = scroll;
+    }],
     ['[data-plan]', (b) => { form.plan = form.plan === b.dataset.plan ? null : b.dataset.plan; form.planTouched = true; syncPlan(); }],
     ['[data-plan-setup]', (b) => b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true')],
     ['[data-rm-rule]', (b) => { S.settings.rules = (S.settings.rules || []).filter((x) => x !== b.dataset.rmRule); persistSettings(); b.closest('.chip').remove(); }],
@@ -1150,7 +1193,8 @@
   });
   window.addEventListener('hashchange', () => setView(location.hash.slice(1)));
   let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (S.view === 'today') equitySVG(since(S.range)); }, 120); });
-  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { Glass.refresh(); render(); });
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { Glass.refresh(); applyBackground(); render(); });
+  let bgResize; window.addEventListener('resize', () => { clearTimeout(bgResize); bgResize = setTimeout(applyBackground, 200); });
   window.addEventListener('storage', (e) => {
     if (e.key === Store.KEYS.trades) { S.trades = Store.loadTrades() || []; render(); }
     if (e.key === Store.KEYS.settings) { S.settings = Store.loadSettings(); render(); }
@@ -1161,6 +1205,7 @@
     $('#sheet').inert = true;
     applySavedTheme();
     applyOpaque();
+    applyBackground();
     Glass.refresh();
     const saved = Store.loadTrades();
     if (saved) S.trades = saved;

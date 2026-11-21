@@ -488,3 +488,15 @@ svg.icon.tiny { width: 13px; height: 13px; margin-left: 6px; vertical-align: -2p
 }
 .check { display: flex; gap: 10px; align-items: center; margin-top: 8px; font-size: 13px; color: var(--ink-2); cursor: pointer; }
 .check input { width: 16px; height: 16px; accent-color: var(--ink); }
+
+/* ---------- Pattern Craft background (content layer) ---------- */
+#pattern-bg { position: fixed; inset: 0; z-index: 0; pointer-events: none; }
+#pattern-bg > div { position: absolute; inset: 0; }
+.bg-swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; }
+.bg-swatch { display: flex; flex-direction: column; gap: 6px; padding: 6px; border-radius: 14px; text-align: left; box-shadow: inset 0 0 0 1px var(--line); font-size: 12px; color: var(--ink-2); }
+.bg-swatch[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--ink); color: var(--ink); }
+.bg-swatch .sw { position: relative; height: 54px; border-radius: 9px; overflow: hidden; box-shadow: inset 0 0 0 1px var(--line); }
+.bg-swatch .sw > i { position: absolute; inset: 0; }
+.bg-swatch .sw.ambient { background: radial-gradient(60% 80% at 20% 20%, var(--scene-1), transparent 70%), radial-gradient(60% 80% at 90% 90%, var(--scene-2), transparent 70%), var(--scene-base); }
+.pattern-css #scene { display: none; }
+.pattern-css body { background: transparent; }
