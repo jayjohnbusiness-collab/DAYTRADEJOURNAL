@@ -1,15 +1,26 @@
 /* =====================================================================
-   Liquid glass renderer — adapted from iyinchao/liquid-glass-studio (MIT,
-   © 2024 Charles Yin): SDF superellipse shapes, smooth-min blob merging,
-   Snell-style edge refraction, RGB dispersion, fresnel rim and angular glare.
-   Here the glass shapes follow DOM elements tagged [data-glass].
+   Liquid glass renderer.
+   - Rendering pipeline (scene -> separable blur -> composite, SDF superellipse
+     shapes, smooth-min blob merging) adapted from iyinchao/liquid-glass-studio
+     (MIT, © 2024 Charles Yin).
+   - iOS 27 optical model and default values (paraxial lens, frost, rim
+     hairline, rim-light lobes, indicator lens) from sdegenaar/liquid_glass_widgets
+     (MIT, © 2024–2026 Sebastian Degenaar).
+   Glass shapes follow DOM elements tagged [data-glass]. Per the iOS 26/27 rule
+   "glass is a platter, not a wrapper", only navigation and floating chrome
+   (rail, tab bar, action button, side panel) should be tagged.
    ===================================================================== */
 window.ZGlass = (() => {
   'use strict';
   const canvas = document.getElementById('scene');
+  // HIG: Reduce Transparency and Increase Contrast get opaque surfaces instead of glass.
+  const opaqueQuery = matchMedia('(prefers-reduced-transparency: reduce), (prefers-contrast: more)');
+  const syncOpaque = () => document.documentElement.classList.toggle('opaque-ui', opaqueQuery.matches);
+  syncOpaque();
+  if (opaqueQuery.addEventListener) opaqueQuery.addEventListener('change', syncOpaque);
   let gl = null;
   try { gl = canvas.getContext('webgl2', { antialias: false, alpha: false, preserveDrawingBuffer: false }); } catch (e) { gl = null; }
-  if (!gl) { document.documentElement.classList.add('no-gl'); return { ok: false, refresh() {}, setSheet() {} }; }
+  if (!gl) { document.documentElement.classList.add('no-gl'); return { ok: false, refresh() {}, setSheet() {}, setPattern() { return false; } }; }
 
   const VS = `#version 300 es
   in vec2 a; void main(){ gl_Position = vec4(a, 0.0, 1.0); }`;
@@ -19,6 +30,7 @@ window.ZGlass = (() => {
   precision highp float;
   uniform vec2 u_res; uniform float u_dpr; uniform float u_time;
   uniform vec3 u_base, u_c1, u_c2, u_c3, u_line; uniform float u_lineA;
+  uniform sampler2D u_pat; uniform float u_usePat;   // Pattern Craft background (see patterns.js)
   out vec4 o;
   float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
   float price(float x, float t){
@@ -28,6 +40,11 @@ window.ZGlass = (() => {
     vec2 fc = gl_FragCoord.xy / u_dpr;
     vec2 p = vec2(fc.x, u_res.y - fc.y);
     vec2 uv = p / u_res;
+    if (u_usePat > 0.5) {
+      // Image rows run top to bottom, matching DOM y.
+      o = vec4(texture(u_pat, uv).rgb + (hash(p) - 0.5) / 255.0, 1.0);
+      return;
+    }
     float t = u_time;
     vec3 col = u_base;
     float m = max(u_res.x, u_res.y);
@@ -65,20 +82,28 @@ window.ZGlass = (() => {
     o = vec4(c / ws, 1.0);
   }`;
 
+  // Composite pass. Optical model follows the iOS 27 "regular" material as
+  // calibrated in sdegenaar/liquid_glass_widgets (MIT, © 2024–2026 Sebastian
+  // Degenaar): paraxial lens across the bevel, luminance-adaptive frosted body,
+  // half-point rim hairline darkened across the light axis, two rim-light lobes
+  // along it, and a clear indicator lens with its own rim.
   const FS_MAIN = `#version 300 es
   precision highp float;
   uniform sampler2D u_bg; uniform sampler2D u_blur;
   uniform vec2 u_res; uniform float u_dpr;
   uniform vec4 u_rect[8]; uniform vec4 u_prm[8]; uniform int u_n; uniform vec4 u_clip;
   uniform vec4 u_ind; uniform float u_indR; uniform float u_indA;
-  uniform vec3 u_tint; uniform float u_tintA; uniform float u_rim; uniform float u_shadow;
+  uniform vec3 u_tint; uniform float u_tintA; uniform float u_sat; uniform float u_frostOp;
+  uniform float u_rimShade; uniform float u_rimLight; uniform float u_rimEnds; uniform vec2 u_light;
+  uniform float u_bodyShade; uniform float u_shadow;
   out vec4 o;
+  const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 
   float smin(float a, float b, float k){
     float h = clamp(0.5 + 0.5*(b - a)/k, 0.0, 1.0);
     return mix(b, a, h) - k*h*(1.0 - h);
   }
-  // Rounded rect with superellipse corners (as in the studio's roundedRectSDF).
+  // Rounded rect with superellipse corners (continuous-corner look).
   float sdRR(vec2 p, vec2 c, vec2 h, float r){
     p = abs(p - c);
     r = min(r, min(h.x, h.y));
@@ -99,73 +124,102 @@ window.ZGlass = (() => {
     }
     return d;
   }
-  float edgeFactor(float depth, float thick, float ior){
-    if (depth >= thick) return 0.0;
-    float x = clamp(1.0 - depth/thick, 0.0, 1.0);
-    float ti = asin(clamp(x*x, 0.0, 1.0));
-    float tt = asin(clamp(sin(ti)/ior, -1.0, 1.0));
-    return -tan(tt - ti);
+  vec2 fieldN(vec2 p){
+    vec2 g = vec2(field(p + vec2(1.0, 0.0)) - field(p - vec2(1.0, 0.0)),
+                  field(p + vec2(0.0, 1.0)) - field(p - vec2(0.0, 1.0)));
+    return length(g) > 1e-4 ? normalize(g) : vec2(0.0);
+  }
+  vec2 indN(vec2 p){
+    vec2 g = vec2(sdRR(p + vec2(1.0,0.0), u_ind.xy, u_ind.zw, u_indR) - sdRR(p - vec2(1.0,0.0), u_ind.xy, u_ind.zw, u_indR),
+                  sdRR(p + vec2(0.0,1.0), u_ind.xy, u_ind.zw, u_indR) - sdRR(p - vec2(0.0,1.0), u_ind.xy, u_ind.zw, u_indR));
+    return length(g) > 1e-4 ? normalize(g) : vec2(0.0);
   }
   vec2 toUV(vec2 p){ return vec2(p.x / u_res.x, 1.0 - p.y / u_res.y); }
+  vec3 saturate3(vec3 c, float s){ float l = dot(c, LUMA); return clamp(mix(vec3(l), c, s), 0.0, 1.0); }
+  // Rim light: two lobes at the ends of the light axis, a sharp core just
+  // inside the hairline with a soft tail into the body, eased on bright bodies.
+  float rimLightAt(vec2 n, float depth, vec3 c, float litW, float oppW, float tailW){
+    float along = dot(n, u_light);
+    float lobe = litW * pow(max(along, 0.0), 3.0) + oppW * pow(max(-along, 0.0), 3.0);
+    float inset = max(0.0, depth - 0.75);
+    float ease = pow(1.0 - clamp(dot(c, LUMA), 0.0, 1.0), 0.3);
+    return lobe * ease * (0.175 * exp(-inset / 1.5) + tailW * exp(-inset / 8.0));
+  }
+  // Hairline darkening: 0.314 across the light axis, rimEnds of that at its ends.
+  float rimShadeAt(vec2 n, float ends){
+    float along = dot(n, u_light);
+    float across = pow(max(1.0 - along * along, 0.0), 1.75);
+    return 0.314 * mix(ends, 1.0, across);
+  }
 
   void main(){
     vec2 fc = gl_FragCoord.xy / u_dpr;
     vec2 p = vec2(fc.x, u_res.y - fc.y);
     vec2 uv = toUV(p);
-    vec3 bg = texture(u_bg, uv).rgb;
-    vec3 col = bg;
+    vec3 col = texture(u_bg, uv).rgb;
     float d = field(p);
 
-    if (d > 0.0) {
-      // soft contact shadow under the glass
-      float sh = exp(-d / 16.0) * u_shadow * smoothstep(0.0, 2.0, d) * 0.55;
-      col *= 1.0 - sh;
+    // Soft drop shadow (light material only): 7 px down, ~10 px blur.
+    if (u_shadow > 0.0 && d > 0.0) {
+      float ds = field(p - vec2(0.0, 7.0));
+      col *= 1.0 - u_shadow * (1.0 - smoothstep(-6.0, 12.0, ds));
     }
+
     if (d < 1.0) {
       float depth = max(-d, 0.0);
-      vec2 g = vec2(field(p + vec2(1.0, 0.0)) - field(p - vec2(1.0, 0.0)),
-                    field(p + vec2(0.0, 1.0)) - field(p - vec2(0.0, 1.0)));
-      vec2 n = length(g) > 1e-4 ? normalize(g) : vec2(0.0);
-      float thick = 24.0;
-      vec2 off = -n * edgeFactor(depth, thick, 1.5) * 22.0;
+      vec2 n = fieldN(p);
 
-      // active-tab lens inside the bar: its own small refraction + rim
-      float di = sdRR(p, u_ind.xy, u_ind.zw, u_indR);
+      // Paraxial lens: deviation = (n - 1) * slope, slope = sin^2(incidence),
+      // sin(incidence) falling linearly across the bevel. Folds near the rim
+      // into a compressed mirror of the interior, like the native material.
+      float bevel = 14.0;
+      float si = clamp(1.0 - depth / bevel, 0.0, 1.0);
+      vec2 disp = -n * 0.24 * si * si * 86.0;
+
+      // Active-tab indicator: a clear (unfrosted) lens with its own bevel.
+      float di = 1e5, inInd = 0.0;
       vec2 ni = vec2(0.0);
-      if (u_indA > 0.01 && di < 1.0) {
-        vec2 gi = vec2(sdRR(p + vec2(1.0,0.0), u_ind.xy, u_ind.zw, u_indR) - sdRR(p - vec2(1.0,0.0), u_ind.xy, u_ind.zw, u_indR),
-                       sdRR(p + vec2(0.0,1.0), u_ind.xy, u_ind.zw, u_indR) - sdRR(p - vec2(0.0,1.0), u_ind.xy, u_ind.zw, u_indR));
-        ni = length(gi) > 1e-4 ? normalize(gi) : vec2(0.0);
-        off += -ni * edgeFactor(max(-di, 0.0), 12.0, 1.4) * 9.0 * u_indA;
+      if (u_indA > 0.01) {
+        di = sdRR(p, u_ind.xy, u_ind.zw, u_indR);
+        if (di < 1.0) {
+          ni = indN(p);
+          inInd = (1.0 - smoothstep(-0.6, 0.6, di)) * u_indA;
+          float sj = clamp(1.0 - max(-di, 0.0) / 10.0, 0.0, 1.0);
+          disp = mix(disp, -ni * 0.17 * sj * sj * 75.0, inInd);
+        }
       }
 
-      float frost = clamp(depth / thick, 0.0, 1.0);
-      vec2 duv = vec2(off.x, -off.y) / u_res;
-      // chromatic dispersion: each channel bends slightly differently
-      vec3 s;
-      s.r = mix(texture(u_bg, uv + duv*0.92).r, texture(u_blur, uv + duv*0.92).r, frost);
-      s.g = mix(texture(u_bg, uv + duv).g,      texture(u_blur, uv + duv).g,      frost);
-      s.b = mix(texture(u_bg, uv + duv*1.08).b, texture(u_blur, uv + duv*1.08).b, frost);
+      vec2 duv = vec2(disp.x, -disp.y) / u_res;
+      vec3 sharp = texture(u_bg, uv + duv).rgb;
+      vec3 cloud = texture(u_blur, uv + duv).rgb;
+      vec3 frost = mix(mix(sharp, cloud, 0.55), cloud, u_frostOp);
+      vec3 body = mix(frost, sharp, inInd);
 
-      s = mix(s, u_tint, u_tintA);
-      // fresnel rim
-      float fr = pow(clamp(1.0 - depth / 9.0, 0.0, 1.0), 2.2);
-      s = mix(s, vec3(1.0), fr * u_rim * 0.55);
-      // angular glare, strongest top-left, softer bottom-right
-      float ang = atan(n.y, n.x);
-      float gA = pow(0.5 + 0.5*cos(2.0*(ang + 2.356)), 5.0) * (n.y < 0.0 ? 1.0 : 0.5);
-      float gR = pow(clamp(1.0 - depth / 5.0, 0.0, 1.0), 1.4);
-      s = mix(s, vec3(1.0), gA * gR * u_rim);
+      // Content-adaptive strength: richer over dark backdrops, subtler over bright.
+      float luma = dot(body, LUMA);
+      float adapt = mix(1.2, 0.8, luma);
+      body = saturate3(body, mix(u_sat * adapt, 1.0, inInd));
+      body = mix(body, u_tint, u_tintA * (1.0 - inInd));
+      body *= 1.0 - u_bodyShade * luma * luma * (1.0 - inInd);
 
-      if (u_indA > 0.01 && di < 1.0) {
-        float din = max(-di, 0.0);
-        s = mix(s, vec3(1.0), 0.07 * u_indA);
-        float rimI = pow(clamp(1.0 - din / 3.0, 0.0, 1.0), 2.0);
-        float angI = atan(ni.y, ni.x);
-        float gI = 0.35 + 0.65*pow(0.5 + 0.5*cos(2.0*(angI + 2.356)), 3.0);
-        s = mix(s, vec3(1.0), rimI * gI * 0.45 * u_indA * (1.0 - smoothstep(-0.5, 0.7, di)));
+      // Hairline: the unfrosted backdrop just outside the edge.
+      float hair = 1.0 - smoothstep(0.35, 1.0, depth);
+      vec3 c = mix(body, texture(u_bg, toUV(p + n * 1.0)).rgb, hair);
+      c += vec3(u_rimLight * rimLightAt(n, depth, c, 1.0, 0.85, 0.035) * (1.0 - hair));
+      c -= vec3(u_rimShade * rimShadeAt(n, u_rimEnds) * hair);
+
+      if (inInd > 0.0) {
+        float dIn = max(-di, 0.0);
+        float hi = (1.0 - smoothstep(0.35, 1.0, dIn)) * inInd;
+        float arch = ni.y * ni.y * 0.6;
+        // Small pill: keep the lobes in the edge band so they don't meet at the
+        // medial axis (which would draw an X across the lens).
+        float band = 1.0 - smoothstep(3.0, 8.0, dIn);
+        c += vec3(1.32 * u_rimLight * max(rimLightAt(ni, dIn, c, 0.84, 1.02, 0.0), arch * 0.06) * band * (1.0 - hi) * inInd);
+        c += vec3(0.105 * (1.0 - clamp(luma, 0.0, 1.0)) * inInd * (1.0 - hi) * clamp(u_rimLight, 0.0, 1.0));
+        c -= vec3(u_rimShade * rimShadeAt(ni, 0.56) * hi);
       }
-      col = mix(s, col, smoothstep(-0.7, 0.7, d));
+      col = mix(clamp(c, 0.0, 1.0), col, smoothstep(-0.7, 0.7, d));
     }
     o = vec4(col, 1.0);
   }`;
@@ -186,7 +240,7 @@ window.ZGlass = (() => {
   }
   let P;
   try { P = { bg: program(FS_BG), blur: program(FS_BLUR), main: program(FS_MAIN) }; }
-  catch (e) { console.warn('Liquid glass disabled:', e); document.documentElement.classList.add('no-gl'); return { ok: false, refresh() {}, setSheet() {} }; }
+  catch (e) { console.warn('Liquid glass disabled:', e); document.documentElement.classList.add('no-gl'); return { ok: false, refresh() {}, setSheet() {}, setPattern() { return false; } }; }
 
   const vbo = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
@@ -224,7 +278,9 @@ window.ZGlass = (() => {
     colors = {
       base: hex(v('--scene-base')), c1: hex(v('--scene-1')), c2: hex(v('--scene-2')), c3: hex(v('--scene-3')),
       line: hex(v('--scene-line')), lineA: parseFloat(v('--scene-line-a')),
-      tint: hex(v('--glass-tint')), tintA: parseFloat(v('--glass-tint-a')), rim: parseFloat(v('--glass-rim')), shadow: parseFloat(v('--glass-shadow')),
+      tint: hex(v('--glass-tint')), tintA: parseFloat(v('--glass-tint-a')), sat: parseFloat(v('--glass-sat')), frostOp: parseFloat(v('--glass-frost')),
+      rimShade: parseFloat(v('--glass-rim-shade')), rimLight: parseFloat(v('--glass-rim-light')), rimEnds: parseFloat(v('--glass-rim-ends')),
+      lightY: parseFloat(v('--glass-light-y')), bodyShade: parseFloat(v('--glass-body-shade')), shadow: parseFloat(v('--glass-shadow')),
     };
   }
 
@@ -232,7 +288,7 @@ window.ZGlass = (() => {
   const ind = { x: 0, y: 0, w: 0, h: 0, vx: 0, vy: 0, vw: 0, vh: 0, a: 0, init: false };
   const reduce = matchMedia('(prefers-reduced-motion: reduce)');
   function stepIndicator(dt) {
-    const nav = [...document.querySelectorAll('[data-navgroup] [aria-current="page"]')].find((el) => el.offsetParent !== null);
+    const nav = [...document.querySelectorAll('[data-navgroup="tab"] [aria-current="page"]')].find((el) => el.offsetParent !== null);
     if (!nav) { ind.a += (0 - ind.a) * 0.2; return; }
     const r = nav.getBoundingClientRect();
     const tx = r.left + r.width / 2, ty = r.top + r.height / 2, tw = r.width / 2, th = r.height / 2;
@@ -253,7 +309,7 @@ window.ZGlass = (() => {
 
   function frame(now) {
     requestAnimationFrame(frame);
-    if (document.hidden) return;
+    if (document.hidden || document.documentElement.classList.contains('opaque-ui')) return;
     const dt = Math.min(0.033, (now - last) / 1000); last = now;
     const time = reduce.matches ? 12.0 : (now - start) / 1000;
     stepIndicator(dt);
@@ -281,6 +337,8 @@ window.ZGlass = (() => {
     gl.uniform2f(u.u_res, W, H); gl.uniform1f(u.u_dpr, dpr); gl.uniform1f(u.u_time, time);
     gl.uniform3fv(u.u_base, colors.base); gl.uniform3fv(u.u_c1, colors.c1); gl.uniform3fv(u.u_c2, colors.c2); gl.uniform3fv(u.u_c3, colors.c3);
     gl.uniform3fv(u.u_line, colors.line); gl.uniform1f(u.u_lineA, colors.lineA);
+    gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, patTex); gl.uniform1i(u.u_pat, 2);
+    gl.uniform1f(u.u_usePat, patReady ? 1 : 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
     // 2) frosted copy: separable gaussian at quarter resolution, two rounds
@@ -307,8 +365,32 @@ window.ZGlass = (() => {
     gl.uniform4f(um.u_ind, ind.x, ind.y, ind.w + s, Math.max(4, ind.h - s * 0.25));
     gl.uniform1f(um.u_indR, Math.min(ind.h, 16)); gl.uniform1f(um.u_indA, sheetOpen ? 0 : ind.a);
     gl.uniform3fv(um.u_tint, colors.tint); gl.uniform1f(um.u_tintA, colors.tintA);
-    gl.uniform1f(um.u_rim, colors.rim); gl.uniform1f(um.u_shadow, colors.shadow);
+    gl.uniform1f(um.u_sat, colors.sat); gl.uniform1f(um.u_frostOp, colors.frostOp);
+    gl.uniform1f(um.u_rimShade, colors.rimShade); gl.uniform1f(um.u_rimLight, colors.rimLight); gl.uniform1f(um.u_rimEnds, colors.rimEnds);
+    gl.uniform2f(um.u_light, 0, colors.lightY); gl.uniform1f(um.u_bodyShade, colors.bodyShade); gl.uniform1f(um.u_shadow, colors.shadow);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  // Pattern texture: an image of the active Pattern Craft background.
+  const patTex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, patTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  let patReady = false;
+  /** Use `img` as the scene (null = animated ambient scene). Returns false if the browser refuses the image. */
+  function setPattern(img) {
+    if (!img) { patReady = false; return true; }
+    gl.bindTexture(gl.TEXTURE_2D, patTex);
+    try {
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+    } catch (e) {
+      patReady = false;   // e.g. Safari treats SVG foreignObject images as tainted
+      return false;
+    }
+    patReady = true;
+    return true;
   }
 
   resize(); readTheme();
@@ -318,5 +400,6 @@ window.ZGlass = (() => {
     ok: true,
     refresh() { readTheme(); },
     setSheet(open) { sheetOpen = open; },
+    setPattern,
   };
 })();

@@ -13,8 +13,14 @@
 <link rel="stylesheet" href="assets/css/journal.css">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#0d0f11">
+<link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Zenith">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 </head>
 <body>
+<div id="pattern-bg" aria-hidden="true"></div>
 <canvas id="scene" aria-hidden="true"></canvas>
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -34,6 +40,7 @@
   <symbol id="i-image" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="m20 16-4.5-4.5L7 20"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></symbol>
   <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 20V9M7 14l5-5 5 5M5 4h14"/></symbol>
+  <symbol id="i-keys" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h1M10.5 10h1M14.5 10h1M18 10h-.5M7 14h10"/></symbol>
   <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/></symbol>
 </svg>
 
@@ -42,22 +49,29 @@
     <div class="brand"><span class="brand-mark"><svg class="icon"><use href="#i-mark"/></svg></span>Zenith <small>journal</small></div>
     <button class="log-btn" id="rail-log" type="button" data-act="log"><span>Log trade</span><kbd>N</kbd></button>
     <nav class="nav" data-navgroup="rail">
-      <a href="#today" data-nav="today"><svg class="icon"><use href="#i-today"/></svg>Today</a>
-      <a href="#journal" data-nav="journal"><svg class="icon"><use href="#i-journal"/></svg>Journal</a>
-      <a href="#calendar" data-nav="calendar"><svg class="icon"><use href="#i-cal"/></svg>Calendar</a>
-      <a href="#insights" data-nav="insights"><svg class="icon"><use href="#i-insights"/></svg>Insights</a>
+      <span class="nav-pill" aria-hidden="true"></span>
+      <a href="#today" data-nav="today"><svg class="icon"><use href="#i-today"/></svg>Today<kbd class="nav-key" aria-hidden="true">1</kbd></a>
+      <a href="#journal" data-nav="journal"><svg class="icon"><use href="#i-journal"/></svg>Journal<kbd class="nav-key" aria-hidden="true">2</kbd></a>
+      <a href="#calendar" data-nav="calendar"><svg class="icon"><use href="#i-cal"/></svg>Calendar<kbd class="nav-key" aria-hidden="true">3</kbd></a>
+      <a href="#insights" data-nav="insights"><svg class="icon"><use href="#i-insights"/></svg>Insights<kbd class="nav-key" aria-hidden="true">4</kbd></a>
     </nav>
+    <button type="button" class="nav-tip" data-act="shortcuts"><kbd>W</kbd><kbd>S</kbd> move · <kbd>?</kbd> all shortcuts</button>
     <div class="rail-foot">
       <div class="acct"><span id="acct-name">Main account</span><span class="num" id="acct-bal">$0.00</span></div>
       <div class="rail-tools">
         <button class="tool" type="button" data-act="theme" aria-label="Switch light or dark theme"><svg class="icon"><use href="#i-theme"/></svg></button>
         <button class="tool" type="button" data-act="settings" aria-label="Settings"><svg class="icon"><use href="#i-gear"/></svg></button>
+        <button class="tool install-btn" type="button" data-act="install" aria-label="Install Zenith as an app" title="Install as an app" hidden><svg class="icon"><use href="#i-down"/></svg></button>
       </div>
     </div>
   </aside>
 
   <main class="pane" id="pane">
     <div class="pane-inner">
+      <div class="sample-note" id="sample-note" hidden>
+        <p><b>You're looking at sample trades.</b> They're here to show how the journal works.</p>
+        <button class="btn" type="button" data-act="remove-samples">Remove sample trades</button>
+      </div>
 
       <!-- TODAY -->
       <section class="view" data-view="today" aria-labelledby="t-today">
@@ -69,7 +83,7 @@
           </div>
         </div>
 
-        <div class="hero" data-glass data-clip id="hero">
+        <div class="hero surface" id="hero">
           <div>
             <div class="hero-label" id="hero-label">Net P&amp;L today</div>
             <div class="hero-num num" id="today-pl">$0.00</div>
@@ -81,6 +95,8 @@
             <small id="limit-note"></small>
           </div>
         </div>
+
+        <div id="prop"></div>
 
         <div class="plan" id="plan"></div>
 
@@ -100,7 +116,7 @@
 
         <div class="tip"><span class="dot" aria-hidden="true"></span><p id="today-tip"></p></div>
 
-        <a class="review" href="#insights" data-glass data-clip>
+        <a class="review surface" href="#insights">
           <div><h3>Weekly review</h3><p id="review-sub"></p></div>
           <span class="review-go"><span class="pill" id="review-pill">In progress</span><span class="go">Open <svg class="icon"><use href="#i-arrow"/></svg></span></span>
         </a>
@@ -128,8 +144,9 @@
             <button type="button" data-res="loss" aria-pressed="false">Losses</button>
             <button type="button" data-res="mistake" aria-pressed="false">Mistakes</button>
           </div>
+          <button class="btn filters-btn" type="button" data-act="toggle-filters" aria-expanded="false" aria-controls="more-filters">Filters<span id="filters-count"></span></button>
         </div>
-        <div class="toolbar">
+        <div class="toolbar more-filters" id="more-filters">
           <select class="field" id="f-setup" aria-label="Filter by setup"></select>
           <select class="field" id="f-side" aria-label="Filter by side"><option value="">Long and short</option><option value="LONG">Long only</option><option value="SHORT">Short only</option></select>
           <label class="date-f"><span>From</span><input class="field num" type="date" id="f-from"></label>
@@ -199,17 +216,19 @@
   </div>
 </div>
 
+<div class="scrim" id="scrim" aria-hidden="true"></div>
 <aside class="sheet" id="sheet" data-glass data-sheet role="dialog" aria-modal="true" aria-labelledby="sheet-title" aria-hidden="true">
   <div class="sheet-h"><h2 id="sheet-title"></h2><button class="tool" type="button" data-act="close" aria-label="Close"><svg class="icon"><use href="#i-close"/></svg></button></div>
   <div class="sheet-b" id="sheet-body"></div>
   <div class="sheet-f" id="sheet-foot"></div>
 </aside>
 
-<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"><span id="toast-msg"></span><button type="button" id="toast-action" hidden></button></div>
 
 <script src="assets/js/metrics.js"></script>
 <script src="assets/js/csv.js"></script>
 <script src="assets/js/store.js"></script>
+<script src="assets/js/patterns.js"></script>
 <script src="assets/js/glass.js"></script>
 <script src="assets/js/journal.js"></script>
 </body>

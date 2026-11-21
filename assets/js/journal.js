@@ -8,7 +8,8 @@
   const M = window.ZMetrics;
   const Csv = window.ZCsv;
   const Store = window.ZStore;
-  const Glass = window.ZGlass || { refresh() {}, setSheet() {} };
+  const Glass = window.ZGlass || { refresh() {}, setSheet() {}, setPattern() { return false; } };
+  const Patterns = window.ZPatterns;
 
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -89,6 +90,8 @@
     const limit = M.num(S.settings.dailyLossLimit);
     const plan = S.plans[todayStr()];
     if (limit > 0 && net <= -limit) return { locked: true, reason: `You hit your daily loss limit of ${money(limit, false)}.` };
+    const ps = propState();
+    if (ps && ps.breached) return { locked: true, reason: `Your account is below its drawdown threshold of ${money(ps.threshold, false)}.` };
     if (plan && plan.maxTrades > 0 && tl.length >= plan.maxTrades) return { locked: true, reason: `You've taken ${plural(tl.length, 'trade')}, your max for today.` };
     return { locked: false, reason: '' };
   }
@@ -177,6 +180,52 @@
     return { tl, net, limit, used };
   }
 
+  // ---------------------------------------------------------------- prop account
+  const propRules = () => {
+    const p = S.settings.prop || {};
+    return { ...p, start: M.num(S.settings.startingBalance) };
+  };
+  /** Evaluation status for the configured prop rules, or null when off. */
+  function propState(extra) {
+    const p = S.settings.prop;
+    if (!p || !p.on) return null;
+    return M.propStatus(extra ? [...S.trades, extra] : S.trades, propRules());
+  }
+  const PROP_LABEL = { ok: 'On track', warning: 'Close to drawdown', breached: 'Drawdown breached', passed: 'Rules met' };
+
+  function renderProp() {
+    const el = $('#prop');
+    const ps = propState();
+    if (!ps) { el.innerHTML = ''; el.className = ''; return; }
+    const p = S.settings.prop;
+    const ddPct = p.maxDD > 0 ? Math.max(0, Math.min(1, ps.cushion / p.maxDD)) : 0;
+    const mode = { trailing: 'trailing', eod: 'end-of-day trailing', static: 'static' }[p.ddMode || 'trailing'];
+    const cons = num(p.consistency) > 0;
+    el.className = 'prop surface';
+    el.innerHTML = `
+      <div class="prop-h">
+        <div><h2>Evaluation</h2><p>${esc(S.settings.accountName || 'Account')} · ${money(M.num(S.settings.startingBalance), false)} · ${esc(mode)} drawdown${p.startDate ? ` · since ${esc(fmtDay(p.startDate, { month: 'short', day: 'numeric' }))}` : ''}</p></div>
+        ${(() => {
+          // Target hit but a rule (consistency, minimum days) still open: say so instead of "On track".
+          const pending = ps.status === 'ok' && ps.target > 0 && ps.profit >= ps.target && !ps.passed;
+          return `<span class="pill ${pending ? 'warning' : ps.status}">${pending ? 'Rules pending' : PROP_LABEL[ps.status]}</span>`;
+        })()}
+      </div>
+      ${ps.breached ? `<p class="prop-msg">Balance fell to the drawdown threshold on ${esc(fmtDay(ps.breachDate, { month: 'short', day: 'numeric' }))}. Most firms close the account at this point. Check your firm's dashboard.</p>` : ''}
+      <div class="prop-grid">
+        <div><span class="k">Profit target</span><b class="${cls(ps.profit)}">${money(ps.profit)}</b>
+          <div class="track"><i class="ok" style="width:${(ps.progress * 100).toFixed(1)}%"></i></div>
+          <small>${ps.target > 0 ? (ps.targetLeft > 0 ? `${money(ps.targetLeft, false)} to go of ${money(ps.target, false)}` : `Target of ${money(ps.target, false)} reached`) : 'No target set'}</small></div>
+        <div><span class="k">Drawdown room</span><b class="${ps.status === 'warning' || ps.breached ? 'loss' : ''}">${money(Math.max(0, ps.cushion), false)}</b>
+          <div class="track"><i class="${ddPct < 0.25 ? 'loss' : ddPct < 0.5 ? 'warn' : 'ok'}" style="width:${(ddPct * 100).toFixed(1)}%"></i></div>
+          <small>Threshold ${money(ps.threshold, false)}${ps.locked ? ' (no longer trailing)' : ''}</small></div>
+        <div><span class="k">Best day share</span><b class="${cons && !ps.consistencyOk ? 'loss' : ''}">${ps.consistencyPct === null ? '—' : `${ps.consistencyPct.toFixed(0)}%`}</b>
+          <small>${cons ? (ps.consistencyOk ? `Limit ${num(p.consistency)}% of profit` : `Over ${num(p.consistency)}%: needs ${money(ps.consistencyNeeds, false)} more profit`) : 'No consistency rule set'}</small></div>
+        <div><span class="k">Trading days</span><b>${ps.tradingDays}${ps.minDays ? ` / ${ps.minDays}` : ''}</b>
+          <small>${ps.minDays ? (ps.daysLeft ? `${plural(ps.daysLeft, 'more day')} needed` : 'Minimum met') : 'No minimum set'}</small></div>
+      </div>`;
+  }
+
   function renderToday() {
     const now = new Date();
     $('#today-date').textContent = now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
@@ -193,6 +242,7 @@
       : esc(tl.length ? `${plural(tl.length, 'trade')} · ${s.wins} won, ${s.losses} lost` : 'No trades yet today');
     $$('[data-act="log"]').forEach((b) => b.classList.toggle('locked', lk.locked));
     renderPlan();
+    renderProp();
     $('#limit-fill').style.width = `${used}%`;
     $('#limit-fill').className = used >= 100 ? 'loss' : used >= 50 ? 'warn' : '';
     $('#limit-bar').setAttribute('aria-valuenow', used.toFixed(0));
@@ -253,6 +303,8 @@
     $('#f-setup').innerHTML = `<option value="">All setups</option>${setups.map((s) => `<option${s === S.filters.setup ? ' selected' : ''}>${esc(s)}</option>`).join('')}`;
     const list = journalList();
     const s = summary(list);
+    const active = ['setup', 'side', 'from', 'to'].filter((k) => S.filters[k]).length;
+    $('#filters-count').textContent = active ? String(active) : '';
     $('#journal-sub').innerHTML = `${plural(list.length, 'trade')} · <span class="num ${cls(s.net)}">${money(s.net)}</span>`;
     const byDay = new Map();
     for (const t of [...list].sort((a, b) => ts(b) - ts(a))) { if (!byDay.has(t.date)) byDay.set(t.date, []); byDay.get(t.date).push(t); }
@@ -291,7 +343,7 @@
           style = `background: color-mix(in srgb, var(${info.net >= 0 ? '--gain' : '--loss'}) ${a}%, transparent)`;
         }
         html += `<button type="button" class="cell${info ? ' has' : ''}${d.getMonth() !== mo ? ' out' : ''}${k === today ? ' today' : ''}" data-day="${k}" style="${style}" aria-label="${esc(fmtDay(k, { weekday: 'long', month: 'long', day: 'numeric' }))}${info ? `, ${money(info.net)}, ${plural(info.count, 'trade')}` : ''}${note ? ', has journal entry' : ''}">
-          <span class="d">${d.getDate()}${note ? '<i class="note-dot" aria-hidden="true"></i>' : ''}</span>${info ? `<b class="${cls(info.net)}">${short(info.net)}</b>` : ''}</button>`;
+          <span class="d">${d.getDate()}${note ? '<i class="note-dot" aria-hidden="true"></i>' : ''}</span>${info ? `<b class="${cls(info.net)} amt"><span class="full">${short(info.net)}</span><span class="cmp">${compact(info.net)}</span></b>` : ''}</button>`;
       }
       html += `<div class="wk"><span>Week ${w + 1}</span><b class="${cls(wn)}">${wc ? short(r2(wn)) : '—'}</b></div>`;
     }
@@ -443,6 +495,7 @@
   function render() {
     $('#acct-name').textContent = S.settings.accountName || 'Main account';
     $('#acct-bal').textContent = money(M.num(S.settings.startingBalance) + S.trades.reduce((a, t) => a + t.pnl, 0), false);
+    renderSampleNote();
     if (S.view === 'today') renderToday();
     else if (S.view === 'journal') renderJournal();
     else if (S.view === 'calendar') renderCalendar();
@@ -454,7 +507,21 @@
     $$('.view').forEach((s) => s.classList.toggle('on', s.dataset.view === v));
     $$('[data-nav]').forEach((a) => (a.dataset.nav === v ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
     $('#pane').scrollTop = 0;
+    placeNavPill();
     render();
+  }
+
+  /** Slide the sidebar's selection pill under the current item. */
+  let pillPlaced = false;
+  function placeNavPill() {
+    const pill = $('.nav-pill');
+    const item = $('.nav a[aria-current="page"]');
+    if (!pill || !item || !item.offsetParent) return;
+    if (!pillPlaced) pill.classList.add('instant');
+    pill.style.setProperty('--pill-y', `${item.offsetTop}px`);
+    pill.style.height = `${item.offsetHeight}px`;
+    pill.classList.add('ready');
+    if (!pillPlaced) { void pill.offsetHeight; pill.classList.remove('instant'); pillPlaced = true; }
   }
 
   // ---------------------------------------------------------------- sheet
@@ -468,14 +535,37 @@
     if (!$('#sheet').classList.contains('open')) lastFocus = document.activeElement;
     $('#sheet').classList.add('open'); $('#sheet').setAttribute('aria-hidden', 'false'); $('#sheet').inert = false;
     ['#pane', '.dock', '.rail'].forEach((s) => $(s).classList.add('dimmed'));
+    $('#scrim').classList.add('on');
     Glass.setSheet(true);
+    // Snapshot after the opener finishes filling the form (it sets defaults synchronously).
+    sheetSnapshot = null;
+    setTimeout(() => { sheetSnapshot = sheetState(); }, 0);
     setTimeout(() => { const f = $('#sheet-body [autofocus]') || $('#sheet [data-act="close"]'); if (f) f.focus(); }, 60);
+  }
+
+  /** What the person has entered in the panel: field values plus toggled chips. */
+  let sheetSnapshot = null;
+  function sheetState() {
+    const body = $('#sheet-body');
+    const fields = $$('input, textarea, select', body).map((el) => (el.type === 'checkbox' ? el.checked : el.type === 'file' ? '' : el.value));
+    const toggles = $$('[aria-pressed]', body).map((el) => el.getAttribute('aria-pressed'));
+    return JSON.stringify([fields, toggles, S.sheet === 'log' ? form.shot : null]);
+  }
+  /** Close from outside the panel (backdrop click or Esc). Asks first if there are unsaved edits. */
+  function requestCloseSheet() {
+    if (!$('#sheet').classList.contains('open')) return;
+    if ($('#cf-ok')) { closeSheet(); return; }   // already asking: a second outside click closes
+    const dirty = sheetSnapshot !== null && sheetState() !== sheetSnapshot && ['log', 'plan', 'settings', 'day', 'import'].includes(S.sheet);
+    if (!dirty) { closeSheet(); return; }
+    confirmInSheet('Discard your changes?', 'Discard', closeSheet);
   }
   function closeSheet() {
     if (!$('#sheet').classList.contains('open')) return;
     S.sheet = null;
     if ($('#sheet').contains(document.activeElement)) document.activeElement.blur();
     $('#sheet').classList.remove('open'); $('#sheet').setAttribute('aria-hidden', 'true'); $('#sheet').inert = true;
+    $('#scrim').classList.remove('on');
+    sheetSnapshot = null;
     ['#pane', '.dock', '.rail'].forEach((s) => $(s).classList.remove('dimmed'));
     Glass.setSheet(false);
     if (lastFocus && lastFocus.focus) lastFocus.focus();
@@ -491,12 +581,30 @@
   }
 
   let toastTimer;
-  function toast(msg, tone) {
+  function toast(msg, tone, action) {
     const el = $('#toast');
-    el.textContent = msg;
-    el.className = `toast show${tone ? ` ${tone}` : ''}`;
+    $('#toast-msg').textContent = msg;
+    const btn = $('#toast-action');
+    btn.hidden = !action;
+    btn.onclick = null;
+    btn.textContent = '';
+    if (action) {
+      btn.textContent = action.label;
+      btn.onclick = () => { el.classList.remove('show', 'has-action'); action.run(); };
+    }
+    el.className = `toast show${tone ? ` ${tone}` : ''}${action ? ' has-action' : ''}`;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove('show'), tone === 'warn' ? 5200 : 2800);
+    toastTimer = setTimeout(() => el.classList.remove('show', 'has-action'), action ? 6500 : tone === 'warn' ? 5200 : 2800);
+  }
+  /** "+$2.1k" style for tight spaces (calendar cells on phones). */
+  function compact(n) {
+    const a = Math.abs(n);
+    const body = a >= 1000 ? `${(a / 1000).toFixed(a >= 10000 ? 0 : 1)}k` : a.toFixed(0);
+    return `${n > 0 ? '+' : n < 0 ? '−' : ''}$${body}`;
+  }
+  /** Show the sample-data notice while any sample trades remain. */
+  function renderSampleNote() {
+    $('#sample-note').hidden = !S.trades.some((t) => String(t.id).startsWith('demo-'));
   }
 
   function download(name, content, type) {
@@ -568,9 +676,10 @@
         <div class="f-grid three">
           <div class="f"><label for="lf-entry">Entry</label><input id="lf-entry" class="field num" inputmode="decimal" placeholder="0.00" value="${trade ? v(trade.entry) : ''}" ${trade ? 'autofocus' : ''}></div>
           <div class="f"><label for="lf-exit">Exit</label><input id="lf-exit" class="field num" inputmode="decimal" placeholder="0.00" value="${trade ? v(trade.exit) : ''}"></div>
-          <div class="f"><label for="lf-size">Size</label><input id="lf-size" class="field num" inputmode="decimal" placeholder="100" value="${trade ? v(trade.units) : ''}"></div>
+          <div class="f"><label for="lf-size">Size</label><input id="lf-size" class="field num" inputmode="decimal" placeholder="100" value="${trade ? v(trade.units) : ''}"><button type="button" class="size-link" data-act="calc-from-log">Size calculator</button></div>
         </div>
         <div class="preview"><div><span>Estimated P&amp;L</span><small id="lf-hint"></small></div><b id="lf-prev">$0.00</b></div>
+        <p class="lf-warn" id="lf-warn" role="status" hidden></p>
         <div class="f"><span class="lbl" id="lf-plan-l">Plan</span>
           <div class="seg full" role="group" aria-labelledby="lf-plan-l"><button type="button" data-plan="followed" aria-pressed="false">Followed plan</button><button type="button" data-plan="broke" aria-pressed="false">Broke plan</button></div>
           <small class="hint" id="lf-plan-hint"></small></div>
@@ -625,8 +734,23 @@
     ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
     drop.addEventListener('drop', (e) => { const file = e.dataTransfer.files[0]; if (file) attachImage(file); });
     syncAsset();
+    if (opts.prefill) applyPrefill(opts.prefill);
     preview();
     syncPlan();
+  }
+
+  /** Fill a new trade from the size calculator. */
+  function applyPrefill(pre) {
+    $('#lf-sym').value = pre.ticker || '';
+    $('#lf-entry').value = pre.entry || '';
+    $('#lf-size').value = pre.units || '';
+    form.touched.add('lf-size');
+    if (pre.direction) { form.side = pre.direction; $$('[data-side]').forEach((x) => x.setAttribute('aria-pressed', x.dataset.side === pre.direction)); }
+    if (pre.multiplier > 1) { form.asset = pre.multiplier === 100 && !Csv.futuresRoot(pre.ticker) ? 'OPTIONS' : 'FUTURES'; $('#lf-mult').value = pre.multiplier; syncAsset(); }
+    if (pre.stop) { form.riskMode = 'price'; $('#lf-riskmode').value = 'price'; $('#lf-risk-l').textContent = RISK_LABEL.price; $('#lf-risk').value = pre.stop; $('#lf-more').open = true; }
+    const q = $('#lf-quick'); if (q) q.value = '';
+    $('#lf-quick-hint') && ($('#lf-quick-hint').textContent = 'Filled in from the size calculator. Add the exit price when you close the trade.');
+    setTimeout(() => $('#lf-exit').focus(), 70);
   }
 
   // ---------- release 2: plan status, quick entry, per-symbol memory ----------
@@ -747,6 +871,103 @@
     const { r } = riskFor(base, net);
     el.textContent = `${money(net)}${Number.isFinite(r) ? `  ·  ${fR(r)}` : ''}`;
     el.className = `num ${cls(net)}`;
+    ruleWarning(net);
+  }
+
+  /** Warn in the log form when this trade would break the daily limit or the prop drawdown. */
+  function ruleWarning(net) {
+    const w = $('#lf-warn');
+    if (!w) return;
+    const date = $('#lf-date') ? $('#lf-date').value || todayStr() : todayStr();
+    const others = S.trades.filter((t) => t.id !== form.editingId);
+    const msgs = [];
+    const limit = M.num(S.settings.dailyLossLimit);
+    if (limit > 0 && date === todayStr()) {
+      const dayNet = others.filter((t) => t.date === date).reduce((a, t) => a + t.pnl, 0) + net;
+      if (dayNet <= -limit) msgs.push(`This trade puts today at ${money(r2(dayNet))}, past your ${money(limit, false)} daily loss limit.`);
+    }
+    if (S.settings.prop && S.settings.prop.on) {
+      const before = M.propStatus(others, propRules());
+      const after = M.propStatus([...others, { id: '__draft', date, time: $('#lf-time') ? $('#lf-time').value || '23:59' : '23:59', pnl: net }], propRules());
+      if (after.breached && !before.breached) msgs.push(`This trade would breach your drawdown threshold of ${money(after.threshold, false)}.`);
+      else if (after.status === 'warning' && before.status !== 'warning' && !after.breached) msgs.push(`This trade leaves ${money(after.cushion, false)} of drawdown room.`);
+    }
+    w.hidden = !msgs.length;
+    w.className = `lf-warn${msgs.length && !/breach|past/.test(msgs[0]) ? ' soft' : ''}`;
+    w.textContent = msgs.join(' ');
+  }
+
+  // ---------------------------------------------------------------- size calculator
+  const calc = { unit: 'dollars' };
+  function showCalc(pre = {}) {
+    calc.unit = S.settings.riskUnit || 'dollars';
+    const riskVal = calc.unit === 'percent' ? (S.settings.riskPct || 0.5) : (S.settings.riskPerTrade || 250);
+    openSheet('calc', 'Size calculator', `
+      <form id="calc-form" class="stack" novalidate>
+        <div class="f-grid">
+          <div class="f"><label for="cc-sym">Symbol</label><input id="cc-sym" class="field num upper" autocomplete="off" placeholder="NQ" value="${esc(pre.ticker || '')}" ${pre.ticker ? '' : 'autofocus'}></div>
+          <div class="f"><label for="cc-mult">$ per point</label><input id="cc-mult" class="field num" inputmode="decimal" value="${esc(pre.multiplier || 1)}"></div>
+          <div class="f"><label for="cc-entry">Entry</label><input id="cc-entry" class="field num" inputmode="decimal" placeholder="0.00" value="${esc(pre.entry || '')}" ${pre.ticker ? 'autofocus' : ''}></div>
+          <div class="f"><label for="cc-stop">Stop</label><input id="cc-stop" class="field num" inputmode="decimal" placeholder="0.00" value="${esc(pre.stop || '')}"></div>
+        </div>
+        <div class="f"><span class="lbl" id="cc-unit-l">Risk per trade</span>
+          <div class="f-grid">
+            <div class="seg full" role="group" aria-labelledby="cc-unit-l"><button type="button" data-cc-unit="dollars" aria-pressed="${calc.unit === 'dollars'}">Dollars</button><button type="button" data-cc-unit="percent" aria-pressed="${calc.unit === 'percent'}">Percent</button></div>
+            <input id="cc-risk" class="field num" inputmode="decimal" aria-label="Risk amount" value="${esc(riskVal)}">
+          </div>
+        </div>
+        <div class="calc-out" aria-live="polite"><b id="cc-units">—</b><span id="cc-detail">Enter an entry and a stop.</span></div>
+        <div class="calc-room" id="cc-room"></div>
+        <p class="lf-warn" id="cc-warn" hidden></p>
+      </form>`,
+      `<button class="btn" type="button" data-act="close">Close</button><span class="spacer"></span><button class="btn primary" type="button" data-act="calc-log" id="cc-go" disabled>Log this trade</button>`);
+    const f = $('#calc-form');
+    f.addEventListener('input', (e) => {
+      if (e.target.id === 'cc-sym') {
+        const root = Csv.futuresRoot(e.target.value);
+        $('#cc-mult').value = root ? Csv.FUTURES_POINT_VALUE[root] : (S.prefs[e.target.value.trim().toUpperCase()] || {}).multiplier || 1;
+      }
+      updateCalc();
+    });
+    f.addEventListener('submit', (e) => e.preventDefault());
+    if (pre.ticker && !pre.multiplier) { const root = Csv.futuresRoot(pre.ticker); if (root) $('#cc-mult').value = Csv.FUTURES_POINT_VALUE[root]; }
+    updateCalc();
+  }
+  function balanceNow() { return M.num(S.settings.startingBalance) + S.trades.reduce((a, t) => a + t.pnl, 0); }
+  function riskDollars() {
+    const v = num($('#cc-risk').value);
+    if (!(v > 0)) return NaN;
+    return calc.unit === 'percent' ? r2(balanceNow() * v / 100) : v;
+  }
+  function updateCalc() {
+    const risk = riskDollars();
+    const mult = num($('#cc-mult').value) || 1;
+    const res = M.positionSize({ risk, entry: num($('#cc-entry').value), stop: num($('#cc-stop').value), multiplier: mult });
+    const unitWord = mult > 1 ? 'contract' : 'share';
+    const out = $('#cc-units'), det = $('#cc-detail'), go = $('#cc-go');
+    calc.result = res;
+    if (!res) { out.textContent = '—'; det.textContent = Number.isFinite(risk) ? 'Enter an entry and a stop.' : 'Enter how much you want to risk.'; go.disabled = true; }
+    else if (res.units === 0) { out.textContent = `0 ${unitWord}s`; det.textContent = `One ${unitWord} risks ${money(res.perUnit, false)} (${res.points} pts), more than your ${money(risk, false)}. Tighten the stop or raise the risk.`; go.disabled = true; }
+    else {
+      out.textContent = plural(res.units, unitWord).replace(/^(\d+)/, (n) => Number(n).toLocaleString('en-US'));
+      det.textContent = `${res.direction === 'LONG' ? 'Long' : 'Short'} · risking ${money(res.actualRisk, false)} of ${money(risk, false)} · ${money(res.perUnit, false)} per ${unitWord} · ${res.points} pts to the stop`;
+      go.disabled = false;
+    }
+    // Room left today and on the account
+    const room = [];
+    const limit = M.num(S.settings.dailyLossLimit);
+    const todayNet = todayTrades().reduce((a, t) => a + t.pnl, 0);
+    let dayRoom = null, ddRoom = null;
+    if (limit > 0) { dayRoom = r2(limit + Math.min(0, todayNet)); room.push(`<span>Daily loss room <b>${money(Math.max(0, dayRoom), false)}</b></span>`); }
+    const ps = propState();
+    if (ps) { ddRoom = Math.max(0, ps.cushion); room.push(`<span>Drawdown room <b>${money(ddRoom, false)}</b></span>`); }
+    if (calc.unit === 'percent' && Number.isFinite(risk)) room.push(`<span>${num($('#cc-risk').value)}% of ${money(r2(balanceNow()), false)} = <b>${money(risk, false)}</b></span>`);
+    $('#cc-room').innerHTML = room.join('');
+    const warn = $('#cc-warn');
+    const actual = res && res.units ? res.actualRisk : 0;
+    const over = (dayRoom !== null && actual > dayRoom) ? 'daily loss room' : (ddRoom !== null && actual > ddRoom) ? 'drawdown room' : '';
+    warn.hidden = !over;
+    warn.textContent = over ? `A full stop-out (${money(actual, false)}) would exceed your ${over}.` : '';
   }
 
   function compressImage(file) {
@@ -865,13 +1086,47 @@
           <div class="f"><label for="st-fees">Default fees per trade</label><input id="st-fees" class="field num" inputmode="decimal" value="${esc(s.defaultFees)}"></div>
           <div class="f"><label for="st-mult">Default futures $/point</label><input id="st-mult" class="field num" inputmode="decimal" value="${esc(s.defaultMultiplier)}"></div>
         </div>
+        <div class="f"><span class="lbl" id="st-appear-l">Appearance</span>
+          <div class="seg full" role="group" aria-labelledby="st-appear-l">${['system', 'light', 'dark'].map((m) => `<button type="button" data-appearance="${m}" aria-pressed="${currentAppearance() === m}">${m === 'system' ? 'Match system' : m === 'light' ? 'Light' : 'Dark'}</button>`).join('')}</div>
+          <label class="check"><input type="checkbox" id="st-opaque" ${S.settings.opaque ? 'checked' : ''}> <span>Reduce transparency (solid panels instead of glass)</span></label></div>
+        <div class="f"><span class="lbl" id="st-bg-l">Background</span>
+          <div class="bg-swatches" role="group" aria-labelledby="st-bg-l">${Patterns.PRESETS.map((pr) => {
+            const ids = pr[effectiveMode()];
+            const layers = ids ? Patterns.layerCss(ids, effectiveMode()).map((css) => `<i style="${esc(css)}"></i>`).join('') : '';
+            return `<button type="button" class="bg-swatch" data-bg="${pr.id}" aria-pressed="${currentBg() === pr.id}"><span class="sw${ids ? '' : ' ambient'}">${layers}</span>${esc(pr.label)}</button>`;
+          }).join('')}</div>
+          <small class="hint">Patterns from Pattern Craft. The glass panels refract the background you pick.</small></div>
         <div class="f"><span class="lbl">Playbook setups</span><div class="chips" id="st-setups">${s.strategies.map((x) => pill(x, 'data-rm-setup')).join('')}</div>
           <div class="add-row"><input id="st-new-setup" class="field" placeholder="Add a setup" maxlength="40" aria-label="New setup"><button class="btn" type="button" data-act="add-setup">Add</button></div></div>
         <div class="f"><span class="lbl">Trading rules (your daily checklist)</span><div class="chips" id="st-rules">${(s.rules || []).map((x) => pill(x, 'data-rm-rule')).join('')}</div>
           <div class="add-row"><input id="st-new-rule" class="field" placeholder="Add a rule" maxlength="80" aria-label="New trading rule"><button class="btn" type="button" data-act="add-rule">Add</button></div></div>
         <div class="f"><span class="lbl">Mistake tags</span><div class="chips" id="st-mistakes">${s.mistakeTags.map((x) => pill(x, 'data-rm-mistake')).join('')}</div>
           <div class="add-row"><input id="st-new-mistake" class="field" placeholder="Add a mistake tag" maxlength="30" aria-label="New mistake tag"><button class="btn" type="button" data-act="add-mistake">Add</button></div></div>
+        <div class="f" id="st-prop"><span class="lbl">Prop account rules</span>
+          <label class="check"><input type="checkbox" id="pr-on" ${(s.prop || {}).on ? 'checked' : ''}> <span>Track an evaluation or funded account on Today. Starting balance above is the account size.</span></label>
+          <div class="f-grid" id="pr-fields">
+            <div class="f"><label for="pr-target">Profit target ($)</label><input id="pr-target" class="field num" inputmode="decimal" value="${esc((s.prop || {}).target ?? '')}"></div>
+            <div class="f"><label for="pr-dd">Max drawdown ($)</label><input id="pr-dd" class="field num" inputmode="decimal" value="${esc((s.prop || {}).maxDD ?? '')}"></div>
+            <div class="f"><label for="pr-mode">Drawdown type</label><select id="pr-mode" class="field">${[['trailing', 'Trailing (after each trade)'], ['eod', 'Trailing (end of day)'], ['static', 'Static']].map(([k, l]) => `<option value="${k}"${((s.prop || {}).ddMode || 'trailing') === k ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
+            <div class="f"><label for="pr-lock">Stops trailing at balance</label><input id="pr-lock" class="field num" inputmode="decimal" placeholder="Never" value="${esc((s.prop || {}).lockAt ?? '')}"></div>
+            <div class="f"><label for="pr-cons">Consistency rule (% of profit)</label><input id="pr-cons" class="field num" inputmode="decimal" placeholder="Off" value="${esc((s.prop || {}).consistency || '')}"></div>
+            <div class="f"><label for="pr-days">Minimum trading days</label><input id="pr-days" class="field num" inputmode="numeric" placeholder="None" value="${esc((s.prop || {}).minDays || '')}"></div>
+            <div class="f"><label for="pr-start">Evaluation started</label><input id="pr-start" class="field num" type="date" value="${esc((s.prop || {}).startDate || '')}"></div>
+          </div>
+          <p class="muted small">Enter your firm's current rules. Drawdown is tracked on closed trades only, so open-trade swings your firm may count aren't included.</p>
+        </div>
+        <div class="f"><span class="lbl">Default risk per trade</span>
+          <div class="f-grid"><div class="f"><label for="st-risk">Dollars</label><input id="st-risk" class="field num" inputmode="decimal" value="${esc(s.riskPerTrade ?? 250)}"></div>
+          <div class="f"><label for="st-riskpct">Percent of balance</label><input id="st-riskpct" class="field num" inputmode="decimal" value="${esc(s.riskPct ?? 0.5)}"></div></div>
+        </div>
+        <div class="f st-keys" id="st-keys"><span class="lbl">Keyboard shortcuts</span>
+          <label class="check"><input type="checkbox" id="st-shortcuts" ${S.settings.shortcuts !== false ? 'checked' : ''}> <span>Single-key shortcuts (W A S D, numbers, N, T…). Arrow keys, Esc and ? always work.</span></label>
+          ${shortcutLegend()}
+          <p class="muted small">Shortcuts don't fire while you're typing in a field or holding Ctrl or ⌘.</p>
+        </div>
       </form>
+      <div class="rule"></div>
+      <div class="f" id="st-app"><span class="lbl">App</span><div class="app-row" id="app-row">${appRowHtml()}</div></div>
       <div class="rule"></div>
       <div class="f"><span class="lbl">Your data</span>
         <p class="muted small">Everything is stored in this browser only. Export a backup regularly.</p>
@@ -906,6 +1161,18 @@
     s.dailyLossLimit = Math.max(0, num($('#st-limit').value) || 0);
     s.defaultFees = Math.max(0, num($('#st-fees').value) || 0);
     s.defaultMultiplier = Math.max(0, num($('#st-mult').value) || 1);
+    s.opaque = $('#st-opaque').checked;
+    s.shortcuts = $('#st-shortcuts').checked;
+    const optNum = (id) => { const v = num($(id).value); return Number.isFinite(v) && v > 0 ? v : null; };
+    s.prop = {
+      on: $('#pr-on').checked,
+      target: optNum('#pr-target') || 0, maxDD: optNum('#pr-dd') || 0, ddMode: $('#pr-mode').value,
+      lockAt: optNum('#pr-lock'), consistency: optNum('#pr-cons') || 0, minDays: optNum('#pr-days') || 0, startDate: $('#pr-start').value,
+    };
+    s.riskPerTrade = optNum('#st-risk') || 250;
+    s.riskPct = optNum('#st-riskpct') || 0.5;
+    document.documentElement.classList.toggle('no-shortcuts', !s.shortcuts);
+    applyOpaque();
     persistSettings(); closeSheet(); render(); toast('Settings saved');
   }
   function restoreBackup(file) {
@@ -999,16 +1266,77 @@
     try { t = localStorage.getItem(Store.KEYS.theme); } catch (e) { /* storage blocked */ }
     if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
   }
+  function currentAppearance() {
+    let t = null;
+    try { t = localStorage.getItem(Store.KEYS.theme); } catch (e) { /* storage blocked */ }
+    return t === 'light' || t === 'dark' ? t : 'system';
+  }
+  function setAppearance(mode) {
+    const root = document.documentElement;
+    if (mode === 'system') { delete root.dataset.theme; Store.setTheme('system'); }
+    else { root.dataset.theme = mode; Store.setTheme(mode); }
+    Glass.refresh(); applyBackground(); render();
+  }
+  function applyOpaque() {
+    const sys = matchMedia('(prefers-reduced-transparency: reduce), (prefers-contrast: more)').matches;
+    document.documentElement.classList.toggle('opaque-ui', !!S.settings.opaque || sys);
+  }
+  // ---------- Pattern Craft background ----------
+  const effectiveMode = () => {
+    const t = document.documentElement.dataset.theme;
+    return t ? t : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  };
+  const currentBg = () => S.settings.background || Patterns.DEFAULT_PRESET;
+  let bgToken = 0;
+  function applyBackground() {
+    const pr = Patterns.preset(currentBg());
+    const mode = effectiveMode();
+    const ids = pr[mode];
+    const host = $('#pattern-bg');
+    // CSS copy: shown whenever the WebGL scene is off (no WebGL, reduced transparency, refused image).
+    host.innerHTML = ids ? Patterns.layerCss(ids, mode).map((css) => `<div style="${esc(css)}"></div>`).join('') : '';
+    if (!ids) { Glass.setPattern(null); document.documentElement.classList.remove('pattern-css'); return; }
+    const token = ++bgToken;
+    const scale = Math.min(window.devicePixelRatio || 1, 1.75);
+    const img = new Image();
+    img.onload = () => {
+      if (token !== bgToken) return;
+      const ok = Glass.setPattern(img);
+      document.documentElement.classList.toggle('pattern-css', !ok);
+    };
+    img.onerror = () => { if (token === bgToken) { Glass.setPattern(null); document.documentElement.classList.add('pattern-css'); } };
+    img.src = Patterns.svgDataUrl(ids, mode, window.innerWidth, window.innerHeight, scale);
+  }
+
   function toggleTheme() {
     const root = document.documentElement;
     const dark = root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
     root.dataset.theme = dark ? 'light' : 'dark';
     Store.setTheme(root.dataset.theme);
-    Glass.refresh(); render();
+    Glass.refresh(); applyBackground(); render();
   }
 
   // ---------------------------------------------------------------- events
   const actions = {
+    shortcuts: () => showShortcuts(),
+    install: () => installApp(),
+    'app-reload': () => applyUpdate(),
+    calc: () => showCalc(),
+    'calc-from-log': () => {
+      const pre = { ticker: $('#lf-sym').value.trim().toUpperCase(), entry: $('#lf-entry').value, multiplier: form.asset === 'FUTURES' ? $('#lf-mult').value : form.asset === 'OPTIONS' ? 100 : 1 };
+      if (form.riskMode === 'price') pre.stop = $('#lf-risk').value;
+      showCalc(pre);
+    },
+    'calc-log': () => {
+      const res = calc.result; if (!res || !res.units) return;
+      S.settings.riskUnit = calc.unit;
+      if (calc.unit === 'percent') S.settings.riskPct = num($('#cc-risk').value); else S.settings.riskPerTrade = num($('#cc-risk').value);
+      persistSettings();
+      const pre = { ticker: $('#cc-sym').value.trim().toUpperCase(), entry: $('#cc-entry').value, stop: $('#cc-stop').value, units: res.units, multiplier: num($('#cc-mult').value) || 1, direction: res.direction };
+      const lk = lockState();
+      if (lk.locked) { showGate(lk); return; }
+      showLog(null, { prefill: pre });
+    },
     log: () => { const lk = lockState(); if (lk.locked) showGate(lk); else showLog(null); },
     'log-anyway': () => showLog(null, { forceBroke: true }),
     plan: () => showPlanSheet(),
@@ -1027,9 +1355,9 @@
     duplicate: (el) => { const t = findTrade(el.dataset.id); if (t) showLog(t, { duplicate: true }); },
     delete: (el) => {
       const t = findTrade(el.dataset.id); if (!t) return;
-      confirmInSheet(`Delete this ${t.ticker} trade?`, 'Delete', () => {
-        S.trades = S.trades.filter((x) => x.id !== t.id); persistTrades(); closeSheet(); render(); toast('Trade deleted');
-      });
+      const before = S.trades;
+      S.trades = S.trades.filter((x) => x.id !== t.id); persistTrades(); closeSheet(); render();
+      toast(`Deleted ${t.ticker} trade`, null, { label: 'Undo', run: () => { S.trades = before; persistTrades(); render(); toast('Trade restored'); } });
     },
     zoom: (el) => el.classList.toggle('zoomed'),
     'remove-shot': () => { form.shot = null; $('#lf-thumb').hidden = true; $('#lf-shot').value = ''; $('#lf-shot-name').textContent = 'Drop, paste or choose an image'; },
@@ -1056,6 +1384,17 @@
       S.dayLimit = 20; renderJournal();
     },
     'more-days': () => { S.dayLimit += 20; renderJournal(); },
+    'toggle-filters': (el) => {
+      const open = $('#more-filters').classList.toggle('open');
+      el.setAttribute('aria-expanded', open);
+    },
+    'remove-samples': () => {
+      const before = S.trades;
+      const kept = S.trades.filter((t) => !String(t.id).startsWith('demo-'));
+      const removed = before.length - kept.length;
+      S.trades = kept; persistTrades(); render();
+      toast(`Removed ${plural(removed, 'sample trade')}`, null, { label: 'Undo', run: () => { S.trades = before; persistTrades(); render(); } });
+    },
     'add-setup': () => addTag('strategies', '#st-new-setup'),
     'add-mistake': () => addTag('mistakeTags', '#st-new-mistake'),
     backup: () => { download(`zenith-backup-${todayStr()}.json`, backupText(), 'application/json'); toast('Backup downloaded'); },
@@ -1080,6 +1419,21 @@
     ['[data-mood]', (b) => { form.mood = b.dataset.mood; $$('[data-mood]').forEach((x) => x.setAttribute('aria-pressed', x === b)); }],
     ['[data-mistake]', (b) => { const k = b.dataset.mistake; if (form.mistakes.has(k)) form.mistakes.delete(k); else form.mistakes.add(k); b.setAttribute('aria-pressed', form.mistakes.has(k)); }],
     ['[data-rm-setup]', (b) => { S.settings.strategies = S.settings.strategies.filter((x) => x !== b.dataset.rmSetup); persistSettings(); b.closest('.chip').remove(); }],
+    ['[data-cc-unit]', (b) => {
+      calc.unit = b.dataset.ccUnit;
+      $$('[data-cc-unit]').forEach((x) => x.setAttribute('aria-pressed', x === b));
+      $('#cc-risk').value = calc.unit === 'percent' ? (S.settings.riskPct || 0.5) : (S.settings.riskPerTrade || 250);
+      updateCalc();
+    }],
+    ['[data-bg]', (b) => {
+      S.settings.background = b.dataset.bg; persistSettings(); applyBackground();
+      $$('[data-bg]').forEach((x) => x.setAttribute('aria-pressed', x === b));
+    }],
+    ['[data-appearance]', (b) => {
+      setAppearance(b.dataset.appearance);
+      $$('[data-appearance]').forEach((x) => x.setAttribute('aria-pressed', x === b));
+      const scroll = $('#sheet-body').scrollTop; showSettings(); $('#sheet-body').scrollTop = scroll;
+    }],
     ['[data-plan]', (b) => { form.plan = form.plan === b.dataset.plan ? null : b.dataset.plan; form.planTouched = true; syncPlan(); }],
     ['[data-plan-setup]', (b) => b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true')],
     ['[data-rm-rule]', (b) => { S.settings.rules = (S.settings.rules || []).filter((x) => x !== b.dataset.rmRule); persistSettings(); b.closest('.chip').remove(); }],
@@ -1087,6 +1441,8 @@
     ['[data-trade]', (b) => showTrade(b.dataset.trade)],
     ['[data-day]', (b) => showDay(b.dataset.day)],
   ];
+
+  $('#scrim').addEventListener('click', requestCloseSheet);
 
   document.addEventListener('click', (e) => {
     const act = e.target.closest('[data-act]');
@@ -1096,7 +1452,7 @@
 
   document.addEventListener('keydown', (e) => {
     const open = $('#sheet').classList.contains('open');
-    if (e.key === 'Escape' && open) { e.preventDefault(); closeSheet(); return; }
+    if (e.key === 'Escape' && open) { e.preventDefault(); requestCloseSheet(); return; }
     if (open && e.key === 'Enter' && e.target.tagName === 'INPUT' && e.target.closest('#log-form') && e.target.type !== 'file') { e.preventDefault(); saveTrade(); return; }
     if (open && e.key === 'Enter' && e.target.tagName === 'INPUT' && e.target.closest('#plan-form')) { e.preventDefault(); savePlanSheet(); return; }
     if (open && e.key === 'Tab') {
@@ -1106,8 +1462,99 @@
       else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
       return;
     }
-    if (!open && (e.key === 'n' || e.key === 'N') && !e.metaKey && !e.ctrlKey && !e.altKey && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); actions.log(); }
+    if (!open) handleShortcut(e);
   });
+
+  // ---------------------------------------------------------------- keyboard shortcuts
+  const SHORTCUTS = [
+    ['Move around', [
+      [['W', '↑'], 'Previous section in the menu'],
+      [['S', '↓'], 'Next section in the menu'],
+      [['A', '←'], 'Step back on this page (month, period, range or filter)'],
+      [['D', '→'], 'Step forward on this page'],
+      [['1'], 'Today'], [['2'], 'Journal'], [['3'], 'Calendar'], [['4'], 'Insights'],
+    ]],
+    ['Do things', [
+      [['N'], 'Log a trade'],
+      [['/'], 'Search the journal'],
+      [['P'], "Today's plan"],
+      [['C'], 'Size calculator'],
+      [['I'], 'Import a CSV'],
+      [['T'], 'Switch light or dark'],
+      [[','], 'Settings'],
+      [['?'], 'Show these shortcuts'],
+      [['Esc'], 'Close a panel'],
+    ]],
+  ];
+  const shortcutsOn = () => S.settings.shortcuts !== false;
+
+  /** The shortcut legend shown in Settings. */
+  function shortcutLegend() {
+    return `<div class="keys">${SHORTCUTS.map(([title, rows]) => `<section><h3>${esc(title)}</h3><dl>${rows.map(([keys, label]) =>
+      `<dt>${keys.map((k) => `<kbd>${esc(k)}</kbd>`).join('')}</dt><dd>${esc(label)}</dd>`).join('')}</dl></section>`).join('')}</div>`;
+  }
+  /** Open Settings scrolled to the keyboard shortcuts section. */
+  function showShortcuts() {
+    showSettings();
+    setTimeout(() => {
+      const sec = $('#st-keys');
+      const body = $('#sheet-body');
+      if (sec) { body.scrollTop += sec.getBoundingClientRect().top - body.getBoundingClientRect().top - 8; $('#st-shortcuts').focus({ preventScroll: true }); }
+    }, 80);
+  }
+
+  /** Step the selected button in a segmented group (used by A / D). */
+  function stepSeg(selector, dir) {
+    const btns = $$(selector).filter((b) => b.offsetParent !== null);
+    if (!btns.length) return;
+    const i = btns.findIndex((b) => b.getAttribute('aria-pressed') === 'true');
+    const next = btns[Math.max(0, Math.min(btns.length - 1, (i < 0 ? 0 : i) + dir))];
+    if (next && next !== btns[i]) next.click();
+  }
+  function stepPage(dir) {
+    if (S.view === 'calendar') actions[dir < 0 ? 'cal-prev' : 'cal-next']();
+    else if (S.view === 'insights') stepSeg('[data-period]', dir);
+    else if (S.view === 'today') stepSeg('[data-range]', dir);
+    else if (S.view === 'journal') stepSeg('[data-res]', dir);
+  }
+  function goSection(i) {
+    const v = VIEWS[(i + VIEWS.length) % VIEWS.length];
+    if (location.hash !== `#${v}`) location.hash = v; else setView(v);
+    document.documentElement.classList.add('kbd-active');
+    clearTimeout(goSection.t); goSection.t = setTimeout(() => document.documentElement.classList.remove('kbd-active'), 1200);
+  }
+
+  function handleShortcut(e) {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const el = document.activeElement;
+    if (el && (/INPUT|TEXTAREA|SELECT/.test(el.tagName) || el.isContentEditable)) return;
+    const k = e.key;
+    const here = VIEWS.indexOf(S.view);
+    // Arrow keys and ? always work (they don't type characters by accident).
+    const always = {
+      ArrowUp: () => goSection(here - 1), ArrowDown: () => goSection(here + 1),
+      ArrowLeft: () => stepPage(-1), ArrowRight: () => stepPage(1),
+      '?': () => showShortcuts(),
+    };
+    // Arrow keys keep their normal job on buttons and links (and scroll when nothing is focused).
+    const arrowsFree = !el || el === document.body || el.closest('.nav, .tabbar');
+    if (always[k] && (k === '?' || arrowsFree)) { e.preventDefault(); always[k](); return; }
+    if (!shortcutsOn()) return;
+    const single = {
+      w: () => goSection(here - 1), s: () => goSection(here + 1),
+      a: () => stepPage(-1), d: () => stepPage(1),
+      1: () => goSection(0), 2: () => goSection(1), 3: () => goSection(2), 4: () => goSection(3),
+      n: () => actions.log(),
+      '/': () => { goSection(1); setTimeout(() => { setView('journal'); $('#q').focus(); }, 30); },
+      p: () => { if (S.view !== 'today') goSection(0); showPlanSheet(); },
+      i: () => showImport(),
+      c: () => showCalc(),
+      t: () => toggleTheme(),
+      ',': () => showSettings(),
+    };
+    const fn = single[k.toLowerCase()];
+    if (fn) { e.preventDefault(); fn(); }
+  }
   document.addEventListener('paste', (e) => {
     if (S.sheet !== 'log') return;
     const item = [...(e.clipboardData?.items || [])].find((i) => i.type.startsWith('image/'));
@@ -1129,16 +1576,79 @@
   });
   window.addEventListener('hashchange', () => setView(location.hash.slice(1)));
   let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (S.view === 'today') equitySVG(since(S.range)); }, 120); });
-  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { Glass.refresh(); render(); });
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { Glass.refresh(); applyBackground(); render(); });
+  let bgResize; window.addEventListener('resize', () => { clearTimeout(bgResize); bgResize = setTimeout(() => { applyBackground(); pillPlaced = false; placeNavPill(); }, 200); });
   window.addEventListener('storage', (e) => {
     if (e.key === Store.KEYS.trades) { S.trades = Store.loadTrades() || []; render(); }
     if (e.key === Store.KEYS.settings) { S.settings = Store.loadSettings(); render(); }
   });
 
+  // ---------------------------------------------------------------- install as an app (PWA)
+  let installPrompt = null;
+  let waitingWorker = null;
+  const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+  function appRowHtml() {
+    if (isStandalone()) return '<p>You\'re using Zenith as an installed app. It opens offline and keeps your data on this device.</p>';
+    if (installPrompt) return '<p>Install Zenith to open it from your home screen or dock, in its own window, even offline.</p><button class="btn primary" type="button" data-act="install">Install app</button>';
+    if (isIOS()) return '<p>On iPhone or iPad, tap the Share button in Safari, then <b>Add to Home Screen</b>. Zenith then opens like an app, even offline.</p>';
+    if (!('serviceWorker' in navigator) || !window.isSecureContext) return '<p>Installing needs the site to be served over https (GitHub Pages does this). Open it from there to install.</p>';
+    return '<p>Use your browser\'s Install or Add to Home Screen option to install Zenith. It then opens in its own window, even offline.</p>';
+  }
+  function refreshInstallUi() {
+    $$('.install-btn').forEach((b) => { b.hidden = !installPrompt || isStandalone(); });
+    const row = $('#app-row');
+    if (row) row.innerHTML = appRowHtml();
+  }
+  async function installApp() {
+    if (!installPrompt) { showSettings(); setTimeout(() => { const a = $('#st-app'); if (a) $('#sheet-body').scrollTop += a.getBoundingClientRect().top - $('#sheet-body').getBoundingClientRect().top - 8; }, 80); return; }
+    const p = installPrompt;
+    installPrompt = null;
+    p.prompt();
+    try { const { outcome } = await p.userChoice; if (outcome === 'accepted') toast('Installing Zenith'); } catch (e) { /* dismissed */ }
+    refreshInstallUi();
+  }
+  function applyUpdate() {
+    if (waitingWorker) waitingWorker.postMessage('skip-waiting');
+    else location.reload();
+  }
+  function registerServiceWorker() {
+    window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; refreshInstallUi(); });
+    window.addEventListener('appinstalled', () => { installPrompt = null; refreshInstallUi(); toast('Zenith is installed'); });
+    if (!('serviceWorker' in navigator) || !window.isSecureContext || location.protocol === 'file:') return;
+    let reloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloading) { reloading = true; location.reload(); } });
+    navigator.serviceWorker.register('sw.js').then((reg) => {
+      const offer = (worker) => {
+        waitingWorker = worker;
+        toast('A new version of Zenith is ready', null, { label: 'Reload', run: applyUpdate });
+      };
+      if (reg.waiting && navigator.serviceWorker.controller) offer(reg.waiting);
+      reg.addEventListener('updatefound', () => {
+        const w = reg.installing;
+        if (!w) return;
+        w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) offer(w); });
+      });
+    }).catch(() => { /* offline support unavailable; the site still works */ });
+  }
+  /** Home-screen shortcuts from the manifest: ?action=log or ?action=calc */
+  function handleLaunchAction() {
+    const params = new URLSearchParams(location.search);
+    const act = params.get('action');
+    if (!act) return;
+    history.replaceState(null, '', location.pathname + location.hash);
+    setTimeout(() => { if (act === 'log') actions.log(); else if (act === 'calc') showCalc(); }, 300);
+  }
+
   // ---------------------------------------------------------------- init
   function init() {
     $('#sheet').inert = true;
     applySavedTheme();
+    registerServiceWorker();
+    applyOpaque();
+    document.documentElement.classList.toggle('no-shortcuts', S.settings.shortcuts === false);
+    applyBackground();
     Glass.refresh();
     const saved = Store.loadTrades();
     if (saved) S.trades = saved;
@@ -1146,10 +1656,10 @@
       S.trades = Store.generateDemoTrades();
       S.settings.seeded = true;
       persistTrades(); persistSettings();
-      setTimeout(() => toast('Sample journal loaded. Clear it anytime in Settings.'), 900);
     }
     S.trades = S.trades.map((t) => ({ mistakes: [], notes: '', fees: 0, multiplier: 1, ...t }));
     setView(location.hash.slice(1) || 'today');
+    handleLaunchAction();
   }
 
   init();

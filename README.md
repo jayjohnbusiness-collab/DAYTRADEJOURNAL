@@ -5,6 +5,9 @@ A calm, minimalist day trading journal that runs entirely in the browser. Trades
 ## Features
 
 - **Today**: today's P&L with the daily loss limit, plan for the day (max trades, allowed setups, rules checklist, bias), equity curve, key stats, coaching tip, weekly review card and recent trades.
+- **Prop account rules**: profit target, max drawdown (trailing, end-of-day or static, with an optional lock balance), consistency rule and minimum trading days. An evaluation card on Today shows progress and drawdown room, and the log form warns before a trade would break a rule.
+- **Size calculator** (`C`): risk in dollars or % of balance, entry and stop give whole contracts or shares, with daily-loss and drawdown room. "Log this trade" fills in a new trade.
+- **Install as an app**: works offline after the first visit, with home-screen shortcuts for Log trade and Size calculator. Install from Settings → App (or the browser's install option; on iPhone, Share → Add to Home Screen). Needs https, which GitHub Pages provides.
 - **Lockout**: hitting the loss limit or your max trades switches Today to "Done for today". Logging another trade needs a confirmation and is marked as breaking the plan.
 - **Logging**: one-line quick entry (`NQ short 21040 21010 2 stop 21050`), per-symbol memory of size and setup, and automatic $/point for futures. Options use ×100. Also: stop, $ risk, points or manual R; fees, hold time, mindset, mistakes, notes and chart screenshots (choose, drag or paste).
 - **Journal**: trades grouped by day, search and filters, edit, duplicate, delete and full edit history.
@@ -12,9 +15,29 @@ A calm, minimalist day trading journal that runs entirely in the browser. Trades
 - **Insights**: weekly review (three questions, with next week's rule shown on Today), setups, time of day, mindset, R distribution, symbols, mistakes and plan discipline.
 - **Import / export**: broker CSVs from Tradovate, NinjaTrader, Thinkorswim, Interactive Brokers and Webull, or any one-row-per-trade or one-row-per-fill file. Partial fills are joined into trades. CSV export, plus JSON backup and restore.
 - **Liquid glass interface**: WebGL2 refraction adapted from [liquid-glass-studio](https://github.com/iyinchao/liquid-glass-studio) (MIT). It falls back to a frosted blur when WebGL2 is unavailable.
-- Light and dark themes, keyboard shortcuts (`N` logs a trade, `Esc` closes panels), and a phone layout.
+- **Backgrounds**: patterns from [Pattern Craft](https://github.com/megh-bari/pattern-craft) (MIT), each with a light and a dark version: Ombre (default: a sky-blue-to-cream fade in light, a black-to-navy fade in dark), Chart paper, Dot matrix, Emerald glow, Paper, or the animated Ambient scene. Pick one in Settings → Background. The glass refracts the pattern.
+- **Keyboard shortcuts**: `W`/`S` (or ↑/↓) move through the sidebar menu, `A`/`D` (or ←/→) step through the current page (month, period, range or filter), `1`–`4` jump to a section, `N` logs a trade, `/` searches, `P` opens today's plan, `C` opens the size calculator, `I` imports, `T` switches light/dark, `,` opens Settings, `?` shows the full list in Settings. Single-key shortcuts can be turned off in Settings.
+- Light and dark themes and a phone layout.
 
 The previous dashboard-style layout is kept at `classic/`. It reads the same saved data.
+
+## Design rules
+
+The interface follows Apple's Liquid Glass guidance:
+
+- **Glass only on the functional layer.** The sidebar, tab bar, + button and side panels are glass. Content cards (Today's P&L, the weekly review) are solid surfaces.
+- **iOS 27 optics.** The renderer (`assets/js/glass.js`) uses the iOS 27 regular-material model and values from [liquid_glass_widgets](https://github.com/sdegenaar/liquid_glass_widgets) (MIT): a paraxial lens, a brightness-adaptive frost, a half-point rim hairline, two rim-light lobes, and a clear lens for the selected tab.
+- **Accessibility.** Text meets 4.5:1 contrast. Reduce Transparency, Increase Contrast and Reduce Motion are respected, and Settings has a "Reduce transparency" switch and a System / Light / Dark appearance choice.
+
+## Claude Code skills
+
+- `.claude/skills/liquid-glass-widgets/` is the liquid_glass_widgets agent guide (MIT, license included). It targets Flutter code. Its platter rules and optical values are applied here by hand.
+- `.claude/skills/pattern-craft/` holds all 258 Pattern Craft backgrounds as plain CSS (`patterns.json`), rules for using them, and how to add a preset (MIT, license included).
+- The [Apple design skill](https://github.com/dickwu/apple-design-skill) reviews designs against Apple's Human Interface Guidelines. It isn't committed because its reference pages are Apple's text. Install it locally with:
+
+  ```bash
+  npx skills add dickwu/apple-design-skill -a claude-code
+  ```
 
 ## Run it
 
@@ -34,9 +57,12 @@ npm run build        # rebuild vendor assets + classic page CSS
 
 ```
 index.html                 Main app
+manifest.webmanifest       App name, icons and home-screen shortcuts
+sw.js                      Service worker (offline support)
 assets/css/journal.css     Main app styles
 assets/js/journal.js       Main app controller
 assets/js/glass.js         WebGL2 liquid glass renderer
+assets/js/patterns.js      Pattern Craft backgrounds and presets
 assets/js/metrics.js       Shared analytics (P&L, R, drawdown, streaks, insights)
 assets/js/csv.js           Shared CSV parser, broker importers, exporter
 assets/js/store.js         Shared localStorage persistence + sample data

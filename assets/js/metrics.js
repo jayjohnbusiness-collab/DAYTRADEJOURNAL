@@ -303,7 +303,86 @@
     return out;
   }
 
+  /**
+   * Prop-firm account rules, evaluated on closed trades.
+   * rules: {
+   *   start: account size, target: profit target ($), maxDD: max drawdown ($),
+   *   ddMode: 'trailing' (high-water mark after each trade) | 'eod' (end-of-day balances) | 'static',
+   *   lockAt: balance at which the drawdown threshold stops trailing (null = never),
+   *   consistency: best day may be at most this % of total profit (0 = off),
+   *   minDays: minimum trading days, startDate: 'YYYY-MM-DD' (trades before it are ignored)
+   * }
+   * The drawdown is measured on closed trades only, so intraday open-trade
+   * swings that a firm counts are not visible here.
+   */
+  function propStatus(trades, rules) {
+    const start = num(rules.start);
+    const maxDD = num(rules.maxDD);
+    const target = num(rules.target);
+    const mode = rules.ddMode || 'trailing';
+    const cap = rules.lockAt === null || rules.lockAt === undefined || rules.lockAt === '' ? Infinity : num(rules.lockAt);
+    const list = sortChronological(trades.filter((t) => !rules.startDate || t.date >= rules.startDate));
+
+    let bal = start, hw = start, breached = false, breachDate = null;
+    const thresholdFor = (h) => (mode === 'static' || !(maxDD > 0) ? start - maxDD : Math.min(h - maxDD, cap));
+    let threshold = thresholdFor(hw);
+    const days = new Map();
+    for (const t of list) days.set(t.date, (days.get(t.date) || []).concat(t));
+    for (const [date, dayTrades] of days) {
+      for (const t of dayTrades) {
+        bal = round2(bal + num(t.pnl));
+        if (mode === 'trailing') hw = Math.max(hw, bal);
+        threshold = thresholdFor(hw);
+        if (!breached && maxDD > 0 && bal <= threshold) { breached = true; breachDate = date; }
+      }
+      if (mode === 'eod') { hw = Math.max(hw, bal); threshold = thresholdFor(hw); }
+    }
+
+    const dayNets = [...days.values()].map((ts) => round2(ts.reduce((a, t) => a + num(t.pnl), 0)));
+    const profit = round2(bal - start);
+    const bestDay = dayNets.length ? Math.max(0, ...dayNets) : 0;
+    const consistency = num(rules.consistency);
+    const consistencyPct = profit > 0 ? (bestDay / profit) * 100 : null;
+    const consistencyOk = !(consistency > 0) || consistencyPct === null || consistencyPct <= consistency + 1e-9;
+    // Total profit needed so the best day fits inside the consistency rule.
+    const consistencyNeeds = consistency > 0 && bestDay > 0 ? round2(Math.max(0, bestDay / (consistency / 100) - profit)) : 0;
+    const tradingDays = days.size;
+    const minDays = num(rules.minDays);
+    const cushion = round2(bal - threshold);
+    const targetMet = target > 0 ? profit >= target : false;
+    const passed = !breached && targetMet && tradingDays >= minDays && consistencyOk;
+    let status = 'ok';
+    if (breached) status = 'breached';
+    else if (passed) status = 'passed';
+    else if (maxDD > 0 && cushion < maxDD * 0.25) status = 'warning';
+    return {
+      balance: bal, profit, highWater: hw, threshold: round2(threshold), cushion,
+      target, targetLeft: round2(Math.max(0, target - profit)), progress: target > 0 ? Math.max(0, Math.min(1, profit / target)) : 0,
+      bestDay, consistencyPct, consistencyOk, consistencyNeeds,
+      tradingDays, minDays, daysLeft: Math.max(0, minDays - tradingDays),
+      breached, breachDate, passed, status, locked: mode !== 'static' && threshold >= cap,
+    };
+  }
+
+  /**
+   * Position size from risk: how many contracts/shares fit a dollar risk
+   * between entry and stop. Rounds down to whole `step` units.
+   */
+  function positionSize({ risk, entry, stop, multiplier = 1, step = 1 }) {
+    const r = num(risk), e = num(entry), s = num(stop), m = num(multiplier, 1) || 1, st = num(step, 1) || 1;
+    const dist = Math.abs(e - s);
+    if (!(r > 0) || !(e > 0) || !(s > 0) || !(dist > 0)) return null;
+    const perUnit = dist * m;
+    const units = Math.floor(r / perUnit / st + 1e-9) * st;
+    return {
+      units, perUnit: round2(perUnit), points: round2(dist),
+      actualRisk: round2(units * perUnit), unused: round2(r - units * perUnit),
+      direction: s < e ? 'LONG' : 'SHORT',
+    };
+  }
+
   return {
+    propStatus, positionSize,
     num, round2, toDateStr, toTimeStr, parseDate, tradeTimestamp, sortChronological,
     pointDiff, grossPnl, netPnl, computeRisk, computeR, streaks, equityCurve, maxDrawdown,
     summarize, groupBy, byHour, byWeekday, hourLabel, primeWindow, dailyPnl, rDistribution,

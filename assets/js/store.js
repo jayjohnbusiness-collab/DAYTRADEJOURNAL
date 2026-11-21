@@ -32,6 +32,9 @@
     strategies: DEFAULT_STRATEGIES,
     mistakeTags: DEFAULT_MISTAKES,
     seeded: false,
+    riskPerTrade: 250,
+    riskUnit: 'dollars',
+    prop: { on: false, target: 3000, maxDD: 2500, ddMode: 'trailing', lockAt: null, consistency: 0, minDays: 0, startDate: '' },
     rules: ['Only A+ setups from my playbook', 'Stop placed before entry', 'No trades in the first 5 minutes', 'Walk away after 2 losses in a row'],
   };
 
