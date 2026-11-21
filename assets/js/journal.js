@@ -1126,6 +1126,8 @@
         </div>
       </form>
       <div class="rule"></div>
+      <div class="f" id="st-app"><span class="lbl">App</span><div class="app-row" id="app-row">${appRowHtml()}</div></div>
+      <div class="rule"></div>
       <div class="f"><span class="lbl">Your data</span>
         <p class="muted small">Everything is stored in this browser only. Export a backup regularly.</p>
         <div class="btn-row">
@@ -1317,6 +1319,8 @@
   // ---------------------------------------------------------------- events
   const actions = {
     shortcuts: () => showShortcuts(),
+    install: () => installApp(),
+    'app-reload': () => applyUpdate(),
     calc: () => showCalc(),
     'calc-from-log': () => {
       const pre = { ticker: $('#lf-sym').value.trim().toUpperCase(), entry: $('#lf-entry').value, multiplier: form.asset === 'FUTURES' ? $('#lf-mult').value : form.asset === 'OPTIONS' ? 100 : 1 };
@@ -1579,10 +1583,69 @@
     if (e.key === Store.KEYS.settings) { S.settings = Store.loadSettings(); render(); }
   });
 
+  // ---------------------------------------------------------------- install as an app (PWA)
+  let installPrompt = null;
+  let waitingWorker = null;
+  const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+  function appRowHtml() {
+    if (isStandalone()) return '<p>You\'re using Zenith as an installed app. It opens offline and keeps your data on this device.</p>';
+    if (installPrompt) return '<p>Install Zenith to open it from your home screen or dock, in its own window, even offline.</p><button class="btn primary" type="button" data-act="install">Install app</button>';
+    if (isIOS()) return '<p>On iPhone or iPad, tap the Share button in Safari, then <b>Add to Home Screen</b>. Zenith then opens like an app, even offline.</p>';
+    if (!('serviceWorker' in navigator) || !window.isSecureContext) return '<p>Installing needs the site to be served over https (GitHub Pages does this). Open it from there to install.</p>';
+    return '<p>Use your browser\'s Install or Add to Home Screen option to install Zenith. It then opens in its own window, even offline.</p>';
+  }
+  function refreshInstallUi() {
+    $$('.install-btn').forEach((b) => { b.hidden = !installPrompt || isStandalone(); });
+    const row = $('#app-row');
+    if (row) row.innerHTML = appRowHtml();
+  }
+  async function installApp() {
+    if (!installPrompt) { showSettings(); setTimeout(() => { const a = $('#st-app'); if (a) $('#sheet-body').scrollTop += a.getBoundingClientRect().top - $('#sheet-body').getBoundingClientRect().top - 8; }, 80); return; }
+    const p = installPrompt;
+    installPrompt = null;
+    p.prompt();
+    try { const { outcome } = await p.userChoice; if (outcome === 'accepted') toast('Installing Zenith'); } catch (e) { /* dismissed */ }
+    refreshInstallUi();
+  }
+  function applyUpdate() {
+    if (waitingWorker) waitingWorker.postMessage('skip-waiting');
+    else location.reload();
+  }
+  function registerServiceWorker() {
+    window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; refreshInstallUi(); });
+    window.addEventListener('appinstalled', () => { installPrompt = null; refreshInstallUi(); toast('Zenith is installed'); });
+    if (!('serviceWorker' in navigator) || !window.isSecureContext || location.protocol === 'file:') return;
+    let reloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloading) { reloading = true; location.reload(); } });
+    navigator.serviceWorker.register('sw.js').then((reg) => {
+      const offer = (worker) => {
+        waitingWorker = worker;
+        toast('A new version of Zenith is ready', null, { label: 'Reload', run: applyUpdate });
+      };
+      if (reg.waiting && navigator.serviceWorker.controller) offer(reg.waiting);
+      reg.addEventListener('updatefound', () => {
+        const w = reg.installing;
+        if (!w) return;
+        w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) offer(w); });
+      });
+    }).catch(() => { /* offline support unavailable; the site still works */ });
+  }
+  /** Home-screen shortcuts from the manifest: ?action=log or ?action=calc */
+  function handleLaunchAction() {
+    const params = new URLSearchParams(location.search);
+    const act = params.get('action');
+    if (!act) return;
+    history.replaceState(null, '', location.pathname + location.hash);
+    setTimeout(() => { if (act === 'log') actions.log(); else if (act === 'calc') showCalc(); }, 300);
+  }
+
   // ---------------------------------------------------------------- init
   function init() {
     $('#sheet').inert = true;
     applySavedTheme();
+    registerServiceWorker();
     applyOpaque();
     document.documentElement.classList.toggle('no-shortcuts', S.settings.shortcuts === false);
     applyBackground();
@@ -1596,6 +1659,7 @@
     }
     S.trades = S.trades.map((t) => ({ mistakes: [], notes: '', fees: 0, multiplier: 1, ...t }));
     setView(location.hash.slice(1) || 'today');
+    handleLaunchAction();
   }
 
   init();
