@@ -483,14 +483,37 @@
     if (!$('#sheet').classList.contains('open')) lastFocus = document.activeElement;
     $('#sheet').classList.add('open'); $('#sheet').setAttribute('aria-hidden', 'false'); $('#sheet').inert = false;
     ['#pane', '.dock', '.rail'].forEach((s) => $(s).classList.add('dimmed'));
+    $('#scrim').classList.add('on');
     Glass.setSheet(true);
+    // Snapshot after the opener finishes filling the form (it sets defaults synchronously).
+    sheetSnapshot = null;
+    setTimeout(() => { sheetSnapshot = sheetState(); }, 0);
     setTimeout(() => { const f = $('#sheet-body [autofocus]') || $('#sheet [data-act="close"]'); if (f) f.focus(); }, 60);
+  }
+
+  /** What the person has entered in the panel: field values plus toggled chips. */
+  let sheetSnapshot = null;
+  function sheetState() {
+    const body = $('#sheet-body');
+    const fields = $$('input, textarea, select', body).map((el) => (el.type === 'checkbox' ? el.checked : el.type === 'file' ? '' : el.value));
+    const toggles = $$('[aria-pressed]', body).map((el) => el.getAttribute('aria-pressed'));
+    return JSON.stringify([fields, toggles, S.sheet === 'log' ? form.shot : null]);
+  }
+  /** Close from outside the panel (backdrop click or Esc). Asks first if there are unsaved edits. */
+  function requestCloseSheet() {
+    if (!$('#sheet').classList.contains('open')) return;
+    if ($('#cf-ok')) { closeSheet(); return; }   // already asking: a second outside click closes
+    const dirty = sheetSnapshot !== null && sheetState() !== sheetSnapshot && ['log', 'plan', 'settings', 'day', 'import'].includes(S.sheet);
+    if (!dirty) { closeSheet(); return; }
+    confirmInSheet('Discard your changes?', 'Discard', closeSheet);
   }
   function closeSheet() {
     if (!$('#sheet').classList.contains('open')) return;
     S.sheet = null;
     if ($('#sheet').contains(document.activeElement)) document.activeElement.blur();
     $('#sheet').classList.remove('open'); $('#sheet').setAttribute('aria-hidden', 'true'); $('#sheet').inert = true;
+    $('#scrim').classList.remove('on');
+    sheetSnapshot = null;
     ['#pane', '.dock', '.rail'].forEach((s) => $(s).classList.remove('dimmed'));
     Glass.setSheet(false);
     if (lastFocus && lastFocus.focus) lastFocus.focus();
@@ -1166,6 +1189,8 @@
     ['[data-day]', (b) => showDay(b.dataset.day)],
   ];
 
+  $('#scrim').addEventListener('click', requestCloseSheet);
+
   document.addEventListener('click', (e) => {
     const act = e.target.closest('[data-act]');
     if (act && actions[act.dataset.act]) { actions[act.dataset.act](act, e); return; }
@@ -1174,7 +1199,7 @@
 
   document.addEventListener('keydown', (e) => {
     const open = $('#sheet').classList.contains('open');
-    if (e.key === 'Escape' && open) { e.preventDefault(); closeSheet(); return; }
+    if (e.key === 'Escape' && open) { e.preventDefault(); requestCloseSheet(); return; }
     if (open && e.key === 'Enter' && e.target.tagName === 'INPUT' && e.target.closest('#log-form') && e.target.type !== 'file') { e.preventDefault(); saveTrade(); return; }
     if (open && e.key === 'Enter' && e.target.tagName === 'INPUT' && e.target.closest('#plan-form')) { e.preventDefault(); savePlanSheet(); return; }
     if (open && e.key === 'Tab') {
