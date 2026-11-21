@@ -119,14 +119,27 @@ svg.icon { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: no
 .log-btn:hover { transform: translateY(-1px); }
 .log-btn kbd { font-family: var(--font-num); font-size: 11px; opacity: .6; border: 1px solid currentColor; border-radius: 5px; padding: 0 5px; }
 .nav { display: flex; flex-direction: column; gap: 2px; }
+.nav { position: relative; }
 .nav a {
   position: relative; display: flex; align-items: center; gap: 12px;
   padding: 10px 12px; border-radius: 14px; color: var(--ink-2); text-decoration: none; font-weight: 500;
   transition: color .2s ease;
 }
-.nav a:hover { color: var(--ink); }
+.nav a { z-index: 1; transition: color .2s ease, background-color .2s ease; }
+.nav a svg { opacity: .72; transition: opacity .2s ease; }
+.nav a:hover:not([aria-current="page"]) { color: var(--ink); background: var(--nav-hover); }
 .nav a[aria-current="page"] { color: var(--ink); }
-.no-gl .nav a[aria-current="page"], .no-gl .tabbar a[aria-current="page"] { background: var(--field); box-shadow: inset 0 0 0 1px var(--line); }
+.nav a[aria-current="page"] svg, .nav a:hover svg { opacity: 1; }
+/* Selected row: a soft raised pill that glides between items (iPadOS/macOS sidebar selection). */
+.nav-pill {
+  position: absolute; left: 0; right: 0; top: 0; height: 0; z-index: 0; border-radius: 12px;
+  background: var(--nav-pill); box-shadow: var(--nav-pill-shadow);
+  transform: translateY(var(--pill-y, 0)); opacity: 0;
+  transition: transform .45s cubic-bezier(.2, .9, .25, 1), height .45s cubic-bezier(.2, .9, .25, 1), opacity .2s ease;
+}
+.nav-pill.ready { opacity: 1; }
+.nav-pill.instant { transition: none; }
+.no-gl .tabbar a[aria-current="page"] { background: var(--field); box-shadow: inset 0 0 0 1px var(--line); }
 .rail-foot { margin-top: auto; display: flex; flex-direction: column; gap: 12px; padding: 0 8px; }
 .acct { display: flex; flex-direction: column; gap: 2px; }
 .acct span:first-child { font-weight: 500; }
@@ -477,7 +490,7 @@ svg.icon.tiny { width: 13px; height: 13px; margin-left: 6px; vertical-align: -2p
 .opaque-ui body { background: var(--scene-base); }
 .opaque-ui [data-glass] { background: var(--solid); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: inset 0 0 0 1px var(--line-strong); }
 .opaque-ui .pane { -webkit-mask-image: none; mask-image: none; }
-.opaque-ui .nav a[aria-current="page"], .opaque-ui .tabbar a[aria-current="page"] { background: var(--field); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.opaque-ui .tabbar a[aria-current="page"] { background: var(--field); box-shadow: inset 0 0 0 1px var(--line-strong); }
 /* Increase Contrast: stronger separators and secondary text. */
 @media (prefers-contrast: more) {
   :root { --line: rgba(21, 24, 27, 0.28); --line-strong: rgba(21, 24, 27, 0.45); --ink-2: #2f363b; --ink-3: #454c52; }
@@ -500,3 +513,24 @@ svg.icon.tiny { width: 13px; height: 13px; margin-left: 6px; vertical-align: -2p
 .bg-swatch .sw.ambient { background: radial-gradient(60% 80% at 20% 20%, var(--scene-1), transparent 70%), radial-gradient(60% 80% at 90% 90%, var(--scene-2), transparent 70%), var(--scene-base); }
 .pattern-css #scene { display: none; }
 .pattern-css body { background: transparent; }
+
+/* Sidebar selection tokens */
+:root {
+  --nav-pill: rgba(255, 255, 255, 0.72);
+  --nav-pill-shadow: 0 1px 2px rgba(15, 23, 42, 0.08), 0 4px 12px -6px rgba(15, 23, 42, 0.12), inset 0 0 0 0.5px rgba(15, 23, 42, 0.06);
+  --nav-hover: rgba(15, 23, 42, 0.04);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --nav-pill: rgba(255, 255, 255, 0.1);
+    --nav-pill-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 1px 2px rgba(0, 0, 0, 0.35);
+    --nav-hover: rgba(255, 255, 255, 0.045);
+  }
+}
+:root[data-theme="dark"] {
+  --nav-pill: rgba(255, 255, 255, 0.1);
+  --nav-pill-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 1px 2px rgba(0, 0, 0, 0.35);
+  --nav-hover: rgba(255, 255, 255, 0.045);
+}
+.opaque-ui { --nav-pill: var(--field); --nav-pill-shadow: inset 0 0 0 1px var(--line-strong); }
+@media (prefers-reduced-motion: reduce) { .nav-pill { transition: none; } }

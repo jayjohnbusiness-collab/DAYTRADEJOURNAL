@@ -455,7 +455,21 @@
     $$('.view').forEach((s) => s.classList.toggle('on', s.dataset.view === v));
     $$('[data-nav]').forEach((a) => (a.dataset.nav === v ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
     $('#pane').scrollTop = 0;
+    placeNavPill();
     render();
+  }
+
+  /** Slide the sidebar's selection pill under the current item. */
+  let pillPlaced = false;
+  function placeNavPill() {
+    const pill = $('.nav-pill');
+    const item = $('.nav a[aria-current="page"]');
+    if (!pill || !item || !item.offsetParent) return;
+    if (!pillPlaced) pill.classList.add('instant');
+    pill.style.setProperty('--pill-y', `${item.offsetTop}px`);
+    pill.style.height = `${item.offsetHeight}px`;
+    pill.classList.add('ready');
+    if (!pillPlaced) { void pill.offsetHeight; pill.classList.remove('instant'); pillPlaced = true; }
   }
 
   // ---------------------------------------------------------------- sheet
@@ -1194,7 +1208,7 @@
   window.addEventListener('hashchange', () => setView(location.hash.slice(1)));
   let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (S.view === 'today') equitySVG(since(S.range)); }, 120); });
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { Glass.refresh(); applyBackground(); render(); });
-  let bgResize; window.addEventListener('resize', () => { clearTimeout(bgResize); bgResize = setTimeout(applyBackground, 200); });
+  let bgResize; window.addEventListener('resize', () => { clearTimeout(bgResize); bgResize = setTimeout(() => { applyBackground(); pillPlaced = false; placeNavPill(); }, 200); });
   window.addEventListener('storage', (e) => {
     if (e.key === Store.KEYS.trades) { S.trades = Store.loadTrades() || []; render(); }
     if (e.key === Store.KEYS.settings) { S.settings = Store.loadSettings(); render(); }
