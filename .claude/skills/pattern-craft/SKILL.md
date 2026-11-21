@@ -41,8 +41,11 @@ Names that start with "Dark", "Midnight", "Black", "Cosmic" or "Void" are dark b
 - `assets/js/patterns.js` holds the curated patterns (verbatim style objects) and the presets offered in **Settings → Background**. Each preset lists a light and a dark stack of pattern ids, bottom layer first:
 
   ```js
+  { id: 'ombre', label: 'Ombre', light: ['ocean-breeze-fade'], dark: ['dark-horizon-glow'] }   // default
   { id: 'chart-paper', label: 'Chart paper', light: ['mint-fresh-breeze', 'basic-grid'], dark: ['arctic-lights-glow', 'dark-basic-grid-faded'] }
   ```
+
+- Ombre presets are measured, not eyeballed: render the pattern, sample its lightest and darkest points behind the content area, and keep every text colour at 4.5:1 or better. Of the catalog's fades, `ocean-breeze-fade` (light) and `dark-horizon-glow` / `midnight-ember` (dark) pass. `soft-morning-mist`, the pastel and peach fades, `moonlit-fog`, `deep-ocean-glow` and `midnight-mist` don't.
 
 - `assets/js/journal.js` draws the active stack into an image (an SVG `foreignObject` of plain divs). `assets/js/glass.js` then uses that image as the scene the liquid glass refracts. The same CSS is set on `body` as the fallback when WebGL, or reading the image into WebGL, is unavailable, or when Reduce Transparency is on.
 - The `ambient` preset keeps the original animated scene (soft colour pools, a faint grid and a drifting price line) with no pattern.

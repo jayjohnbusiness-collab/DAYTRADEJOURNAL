@@ -12,7 +12,7 @@ A calm, minimalist day trading journal that runs entirely in the browser. Trades
 - **Insights**: weekly review (three questions, with next week's rule shown on Today), setups, time of day, mindset, R distribution, symbols, mistakes and plan discipline.
 - **Import / export**: broker CSVs from Tradovate, NinjaTrader, Thinkorswim, Interactive Brokers and Webull, or any one-row-per-trade or one-row-per-fill file. Partial fills are joined into trades. CSV export, plus JSON backup and restore.
 - **Liquid glass interface**: WebGL2 refraction adapted from [liquid-glass-studio](https://github.com/iyinchao/liquid-glass-studio) (MIT). It falls back to a frosted blur when WebGL2 is unavailable.
-- **Backgrounds**: patterns from [Pattern Craft](https://github.com/megh-bari/pattern-craft) (MIT), each with a light and a dark version: Chart paper (default), Dot matrix, Emerald glow, Paper, or the animated Ambient scene. Pick one in Settings → Background. The glass refracts the pattern.
+- **Backgrounds**: patterns from [Pattern Craft](https://github.com/megh-bari/pattern-craft) (MIT), each with a light and a dark version: Ombre (default: a sky-blue-to-cream fade in light, a black-to-navy fade in dark), Chart paper, Dot matrix, Emerald glow, Paper, or the animated Ambient scene. Pick one in Settings → Background. The glass refracts the pattern.
 - Light and dark themes, keyboard shortcuts (`N` logs a trade, `Esc` closes panels), and a phone layout.
 
 The previous dashboard-style layout is kept at `classic/`. It reads the same saved data.

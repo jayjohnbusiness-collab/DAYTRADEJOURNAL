@@ -7,6 +7,8 @@
   'use strict';
 
   const PATTERNS = {
+    // Ocean Breeze Fade
+    "ocean-breeze-fade": {"background":"linear-gradient(225deg, #B3E5FC 0%, #E0F2F1 25%, #F0F4C3 50%, #FFF8E1 75%, #FFECB3 100%)"},
     // Mint Fresh Breeze
     "mint-fresh-breeze": {"background":"#f0fdfa","backgroundImage":"linear-gradient(45deg, rgba(240, 253, 250, 1) 0%, rgba(204, 251, 241, 0.7) 30%, rgba(153, 246, 228, 0.5) 60%, rgba(94, 234, 212, 0.4) 100%), radial-gradient(circle at 40% 30%, rgba(255, 255, 255, 0.8) 0%, transparent 40%), radial-gradient(circle at 80% 70%, rgba(167, 243, 208, 0.5) 0%, transparent 50%), radial-gradient(circle at 20% 80%, rgba(209, 250, 229, 0.6) 0%, transparent 45%)"},
     // Basic Grid
@@ -31,13 +33,14 @@
 
   // Bottom layer first. Upper layers drop their background colour so the layer below shows.
   const PRESETS = [
+    { id: 'ombre', label: 'Ombre', light: ['ocean-breeze-fade'], dark: ['dark-horizon-glow'] },
     { id: 'chart-paper', label: 'Chart paper', light: ['mint-fresh-breeze', 'basic-grid'], dark: ['arctic-lights-glow', 'dark-basic-grid-faded'] },
     { id: 'dot-matrix', label: 'Dot matrix', light: ['white-grid-with-dots'], dark: ['dark-grid-white-dots'] },
     { id: 'emerald', label: 'Emerald glow', light: ['soft-green-glow'], dark: ['emerald-void'] },
     { id: 'paper', label: 'Paper', light: ['paper-texture'], dark: ['dark-horizon-glow'] },
     { id: 'ambient', label: 'Ambient (animated)', light: null, dark: null },
   ];
-  const DEFAULT_PRESET = 'chart-paper';
+  const DEFAULT_PRESET = 'ombre';
 
   const kebab = (k) => k.replace(/^Webkit/, '-webkit-').replace(/[A-Z]/g, (c) => '-' + c.toLowerCase());
   const FALLBACK_BASE = { light: '#ffffff', dark: '#020617' };
