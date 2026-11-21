@@ -254,6 +254,8 @@
     $('#f-setup').innerHTML = `<option value="">All setups</option>${setups.map((s) => `<option${s === S.filters.setup ? ' selected' : ''}>${esc(s)}</option>`).join('')}`;
     const list = journalList();
     const s = summary(list);
+    const active = ['setup', 'side', 'from', 'to'].filter((k) => S.filters[k]).length;
+    $('#filters-count').textContent = active ? String(active) : '';
     $('#journal-sub').innerHTML = `${plural(list.length, 'trade')} · <span class="num ${cls(s.net)}">${money(s.net)}</span>`;
     const byDay = new Map();
     for (const t of [...list].sort((a, b) => ts(b) - ts(a))) { if (!byDay.has(t.date)) byDay.set(t.date, []); byDay.get(t.date).push(t); }
@@ -292,7 +294,7 @@
           style = `background: color-mix(in srgb, var(${info.net >= 0 ? '--gain' : '--loss'}) ${a}%, transparent)`;
         }
         html += `<button type="button" class="cell${info ? ' has' : ''}${d.getMonth() !== mo ? ' out' : ''}${k === today ? ' today' : ''}" data-day="${k}" style="${style}" aria-label="${esc(fmtDay(k, { weekday: 'long', month: 'long', day: 'numeric' }))}${info ? `, ${money(info.net)}, ${plural(info.count, 'trade')}` : ''}${note ? ', has journal entry' : ''}">
-          <span class="d">${d.getDate()}${note ? '<i class="note-dot" aria-hidden="true"></i>' : ''}</span>${info ? `<b class="${cls(info.net)}">${short(info.net)}</b>` : ''}</button>`;
+          <span class="d">${d.getDate()}${note ? '<i class="note-dot" aria-hidden="true"></i>' : ''}</span>${info ? `<b class="${cls(info.net)} amt"><span class="full">${short(info.net)}</span><span class="cmp">${compact(info.net)}</span></b>` : ''}</button>`;
       }
       html += `<div class="wk"><span>Week ${w + 1}</span><b class="${cls(wn)}">${wc ? short(r2(wn)) : '—'}</b></div>`;
     }
@@ -444,6 +446,7 @@
   function render() {
     $('#acct-name').textContent = S.settings.accountName || 'Main account';
     $('#acct-bal').textContent = money(M.num(S.settings.startingBalance) + S.trades.reduce((a, t) => a + t.pnl, 0), false);
+    renderSampleNote();
     if (S.view === 'today') renderToday();
     else if (S.view === 'journal') renderJournal();
     else if (S.view === 'calendar') renderCalendar();
@@ -529,12 +532,30 @@
   }
 
   let toastTimer;
-  function toast(msg, tone) {
+  function toast(msg, tone, action) {
     const el = $('#toast');
-    el.textContent = msg;
-    el.className = `toast show${tone ? ` ${tone}` : ''}`;
+    $('#toast-msg').textContent = msg;
+    const btn = $('#toast-action');
+    btn.hidden = !action;
+    btn.onclick = null;
+    btn.textContent = '';
+    if (action) {
+      btn.textContent = action.label;
+      btn.onclick = () => { el.classList.remove('show', 'has-action'); action.run(); };
+    }
+    el.className = `toast show${tone ? ` ${tone}` : ''}${action ? ' has-action' : ''}`;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove('show'), tone === 'warn' ? 5200 : 2800);
+    toastTimer = setTimeout(() => el.classList.remove('show', 'has-action'), action ? 6500 : tone === 'warn' ? 5200 : 2800);
+  }
+  /** "+$2.1k" style for tight spaces (calendar cells on phones). */
+  function compact(n) {
+    const a = Math.abs(n);
+    const body = a >= 1000 ? `${(a / 1000).toFixed(a >= 10000 ? 0 : 1)}k` : a.toFixed(0);
+    return `${n > 0 ? '+' : n < 0 ? '−' : ''}$${body}`;
+  }
+  /** Show the sample-data notice while any sample trades remain. */
+  function renderSampleNote() {
+    $('#sample-note').hidden = !S.trades.some((t) => String(t.id).startsWith('demo-'));
   }
 
   function download(name, content, type) {
@@ -1119,9 +1140,9 @@
     duplicate: (el) => { const t = findTrade(el.dataset.id); if (t) showLog(t, { duplicate: true }); },
     delete: (el) => {
       const t = findTrade(el.dataset.id); if (!t) return;
-      confirmInSheet(`Delete this ${t.ticker} trade?`, 'Delete', () => {
-        S.trades = S.trades.filter((x) => x.id !== t.id); persistTrades(); closeSheet(); render(); toast('Trade deleted');
-      });
+      const before = S.trades;
+      S.trades = S.trades.filter((x) => x.id !== t.id); persistTrades(); closeSheet(); render();
+      toast(`Deleted ${t.ticker} trade`, null, { label: 'Undo', run: () => { S.trades = before; persistTrades(); render(); toast('Trade restored'); } });
     },
     zoom: (el) => el.classList.toggle('zoomed'),
     'remove-shot': () => { form.shot = null; $('#lf-thumb').hidden = true; $('#lf-shot').value = ''; $('#lf-shot-name').textContent = 'Drop, paste or choose an image'; },
@@ -1148,6 +1169,17 @@
       S.dayLimit = 20; renderJournal();
     },
     'more-days': () => { S.dayLimit += 20; renderJournal(); },
+    'toggle-filters': (el) => {
+      const open = $('#more-filters').classList.toggle('open');
+      el.setAttribute('aria-expanded', open);
+    },
+    'remove-samples': () => {
+      const before = S.trades;
+      const kept = S.trades.filter((t) => !String(t.id).startsWith('demo-'));
+      const removed = before.length - kept.length;
+      S.trades = kept; persistTrades(); render();
+      toast(`Removed ${plural(removed, 'sample trade')}`, null, { label: 'Undo', run: () => { S.trades = before; persistTrades(); render(); } });
+    },
     'add-setup': () => addTag('strategies', '#st-new-setup'),
     'add-mistake': () => addTag('mistakeTags', '#st-new-mistake'),
     backup: () => { download(`zenith-backup-${todayStr()}.json`, backupText(), 'application/json'); toast('Backup downloaded'); },
@@ -1252,7 +1284,6 @@
       S.trades = Store.generateDemoTrades();
       S.settings.seeded = true;
       persistTrades(); persistSettings();
-      setTimeout(() => toast('Sample journal loaded. Clear it anytime in Settings.'), 900);
     }
     S.trades = S.trades.map((t) => ({ mistakes: [], notes: '', fees: 0, multiplier: 1, ...t }));
     setView(location.hash.slice(1) || 'today');

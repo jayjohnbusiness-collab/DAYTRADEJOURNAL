@@ -60,6 +60,10 @@
 
   <main class="pane" id="pane">
     <div class="pane-inner">
+      <div class="sample-note" id="sample-note" hidden>
+        <p><b>You're looking at sample trades.</b> They're here to show how the journal works.</p>
+        <button class="btn" type="button" data-act="remove-samples">Remove sample trades</button>
+      </div>
 
       <!-- TODAY -->
       <section class="view" data-view="today" aria-labelledby="t-today">
@@ -130,8 +134,9 @@
             <button type="button" data-res="loss" aria-pressed="false">Losses</button>
             <button type="button" data-res="mistake" aria-pressed="false">Mistakes</button>
           </div>
+          <button class="btn filters-btn" type="button" data-act="toggle-filters" aria-expanded="false" aria-controls="more-filters">Filters<span id="filters-count"></span></button>
         </div>
-        <div class="toolbar">
+        <div class="toolbar more-filters" id="more-filters">
           <select class="field" id="f-setup" aria-label="Filter by setup"></select>
           <select class="field" id="f-side" aria-label="Filter by side"><option value="">Long and short</option><option value="LONG">Long only</option><option value="SHORT">Short only</option></select>
           <label class="date-f"><span>From</span><input class="field num" type="date" id="f-from"></label>
@@ -208,7 +213,7 @@
   <div class="sheet-f" id="sheet-foot"></div>
 </aside>
 
-<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"><span id="toast-msg"></span><button type="button" id="toast-action" hidden></button></div>
 
 <script src="assets/js/metrics.js"></script>
 <script src="assets/js/csv.js"></script>
