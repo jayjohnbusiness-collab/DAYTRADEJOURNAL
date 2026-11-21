@@ -940,6 +940,11 @@
           <div class="add-row"><input id="st-new-rule" class="field" placeholder="Add a rule" maxlength="80" aria-label="New trading rule"><button class="btn" type="button" data-act="add-rule">Add</button></div></div>
         <div class="f"><span class="lbl">Mistake tags</span><div class="chips" id="st-mistakes">${s.mistakeTags.map((x) => pill(x, 'data-rm-mistake')).join('')}</div>
           <div class="add-row"><input id="st-new-mistake" class="field" placeholder="Add a mistake tag" maxlength="30" aria-label="New mistake tag"><button class="btn" type="button" data-act="add-mistake">Add</button></div></div>
+        <div class="f st-keys" id="st-keys"><span class="lbl">Keyboard shortcuts</span>
+          <label class="check"><input type="checkbox" id="st-shortcuts" ${S.settings.shortcuts !== false ? 'checked' : ''}> <span>Single-key shortcuts (W A S D, numbers, N, T…). Arrow keys, Esc and ? always work.</span></label>
+          ${shortcutLegend()}
+          <p class="muted small">Shortcuts don't fire while you're typing in a field or holding Ctrl or ⌘.</p>
+        </div>
       </form>
       <div class="rule"></div>
       <div class="f"><span class="lbl">Your data</span>
@@ -976,6 +981,8 @@
     s.defaultFees = Math.max(0, num($('#st-fees').value) || 0);
     s.defaultMultiplier = Math.max(0, num($('#st-mult').value) || 1);
     s.opaque = $('#st-opaque').checked;
+    s.shortcuts = $('#st-shortcuts').checked;
+    document.documentElement.classList.toggle('no-shortcuts', !s.shortcuts);
     applyOpaque();
     persistSettings(); closeSheet(); render(); toast('Settings saved');
   }
@@ -1122,6 +1129,7 @@
 
   // ---------------------------------------------------------------- events
   const actions = {
+    shortcuts: () => showShortcuts(),
     log: () => { const lk = lockState(); if (lk.locked) showGate(lk); else showLog(null); },
     'log-anyway': () => showLog(null, { forceBroke: true }),
     plan: () => showPlanSheet(),
@@ -1241,8 +1249,97 @@
       else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
       return;
     }
-    if (!open && (e.key === 'n' || e.key === 'N') && !e.metaKey && !e.ctrlKey && !e.altKey && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); actions.log(); }
+    if (!open) handleShortcut(e);
   });
+
+  // ---------------------------------------------------------------- keyboard shortcuts
+  const SHORTCUTS = [
+    ['Move around', [
+      [['W', '↑'], 'Previous section in the menu'],
+      [['S', '↓'], 'Next section in the menu'],
+      [['A', '←'], 'Step back on this page (month, period, range or filter)'],
+      [['D', '→'], 'Step forward on this page'],
+      [['1'], 'Today'], [['2'], 'Journal'], [['3'], 'Calendar'], [['4'], 'Insights'],
+    ]],
+    ['Do things', [
+      [['N'], 'Log a trade'],
+      [['/'], 'Search the journal'],
+      [['P'], "Today's plan"],
+      [['I'], 'Import a CSV'],
+      [['T'], 'Switch light or dark'],
+      [[','], 'Settings'],
+      [['?'], 'Show these shortcuts'],
+      [['Esc'], 'Close a panel'],
+    ]],
+  ];
+  const shortcutsOn = () => S.settings.shortcuts !== false;
+
+  /** The shortcut legend shown in Settings. */
+  function shortcutLegend() {
+    return `<div class="keys">${SHORTCUTS.map(([title, rows]) => `<section><h3>${esc(title)}</h3><dl>${rows.map(([keys, label]) =>
+      `<dt>${keys.map((k) => `<kbd>${esc(k)}</kbd>`).join('')}</dt><dd>${esc(label)}</dd>`).join('')}</dl></section>`).join('')}</div>`;
+  }
+  /** Open Settings scrolled to the keyboard shortcuts section. */
+  function showShortcuts() {
+    showSettings();
+    setTimeout(() => {
+      const sec = $('#st-keys');
+      const body = $('#sheet-body');
+      if (sec) { body.scrollTop += sec.getBoundingClientRect().top - body.getBoundingClientRect().top - 8; $('#st-shortcuts').focus({ preventScroll: true }); }
+    }, 80);
+  }
+
+  /** Step the selected button in a segmented group (used by A / D). */
+  function stepSeg(selector, dir) {
+    const btns = $$(selector).filter((b) => b.offsetParent !== null);
+    if (!btns.length) return;
+    const i = btns.findIndex((b) => b.getAttribute('aria-pressed') === 'true');
+    const next = btns[Math.max(0, Math.min(btns.length - 1, (i < 0 ? 0 : i) + dir))];
+    if (next && next !== btns[i]) next.click();
+  }
+  function stepPage(dir) {
+    if (S.view === 'calendar') actions[dir < 0 ? 'cal-prev' : 'cal-next']();
+    else if (S.view === 'insights') stepSeg('[data-period]', dir);
+    else if (S.view === 'today') stepSeg('[data-range]', dir);
+    else if (S.view === 'journal') stepSeg('[data-res]', dir);
+  }
+  function goSection(i) {
+    const v = VIEWS[(i + VIEWS.length) % VIEWS.length];
+    if (location.hash !== `#${v}`) location.hash = v; else setView(v);
+    document.documentElement.classList.add('kbd-active');
+    clearTimeout(goSection.t); goSection.t = setTimeout(() => document.documentElement.classList.remove('kbd-active'), 1200);
+  }
+
+  function handleShortcut(e) {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const el = document.activeElement;
+    if (el && (/INPUT|TEXTAREA|SELECT/.test(el.tagName) || el.isContentEditable)) return;
+    const k = e.key;
+    const here = VIEWS.indexOf(S.view);
+    // Arrow keys and ? always work (they don't type characters by accident).
+    const always = {
+      ArrowUp: () => goSection(here - 1), ArrowDown: () => goSection(here + 1),
+      ArrowLeft: () => stepPage(-1), ArrowRight: () => stepPage(1),
+      '?': () => showShortcuts(),
+    };
+    // Arrow keys keep their normal job on buttons and links (and scroll when nothing is focused).
+    const arrowsFree = !el || el === document.body || el.closest('.nav, .tabbar');
+    if (always[k] && (k === '?' || arrowsFree)) { e.preventDefault(); always[k](); return; }
+    if (!shortcutsOn()) return;
+    const single = {
+      w: () => goSection(here - 1), s: () => goSection(here + 1),
+      a: () => stepPage(-1), d: () => stepPage(1),
+      1: () => goSection(0), 2: () => goSection(1), 3: () => goSection(2), 4: () => goSection(3),
+      n: () => actions.log(),
+      '/': () => { goSection(1); setTimeout(() => { setView('journal'); $('#q').focus(); }, 30); },
+      p: () => { if (S.view !== 'today') goSection(0); showPlanSheet(); },
+      i: () => showImport(),
+      t: () => toggleTheme(),
+      ',': () => showSettings(),
+    };
+    const fn = single[k.toLowerCase()];
+    if (fn) { e.preventDefault(); fn(); }
+  }
   document.addEventListener('paste', (e) => {
     if (S.sheet !== 'log') return;
     const item = [...(e.clipboardData?.items || [])].find((i) => i.type.startsWith('image/'));
@@ -1276,6 +1373,7 @@
     $('#sheet').inert = true;
     applySavedTheme();
     applyOpaque();
+    document.documentElement.classList.toggle('no-shortcuts', S.settings.shortcuts === false);
     applyBackground();
     Glass.refresh();
     const saved = Store.loadTrades();

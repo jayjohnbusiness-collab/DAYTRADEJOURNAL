@@ -576,3 +576,23 @@ svg.icon.tiny { width: 13px; height: 13px; margin-left: 6px; vertical-align: -2p
   .more-filters.open { display: flex; }
   .sample-note { margin-bottom: -12px; }
 }
+
+/* ---------- keyboard shortcuts ---------- */
+kbd { font-family: var(--font-num); font-size: 11px; line-height: 1; padding: 3px 6px; border-radius: 6px; box-shadow: inset 0 0 0 1px var(--line-strong), inset 0 -1px 0 var(--line-strong); color: var(--ink-2); background: var(--field); }
+.nav-key { margin-left: auto; opacity: 0; transition: opacity .2s ease; }
+.nav:hover .nav-key, .nav a:focus-visible .nav-key, .kbd-active .nav-key { opacity: .8; }
+.nav-tip { display: flex; align-items: center; gap: 4px; padding: 0 12px; margin-top: -10px; font-size: 11px; color: var(--ink-3); }
+.nav-tip kbd { font-size: 10px; padding: 2px 5px; }
+.no-shortcuts .nav-key, .no-shortcuts .nav-tip { display: none; }
+.keys { display: flex; flex-direction: column; gap: 18px; }
+.keys h3 { font-size: 12px; font-weight: 600; color: var(--ink-3); text-transform: uppercase; letter-spacing: .06em; margin-bottom: 4px; }
+.keys dl { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin: 0; align-items: center; }
+.keys dt { display: flex; gap: 4px; }
+.keys dd { margin: 0; color: var(--ink-2); }
+@media (max-width: 900px) { .nav-tip { display: none; } }
+
+.nav-tip { background: none; border: 0; text-align: left; cursor: pointer; }
+.nav-tip:hover { color: var(--ink-2); }
+.st-keys .keys { margin-top: 10px; padding: 14px 16px; border-radius: 14px; box-shadow: inset 0 0 0 1px var(--line); }
+.keys dl { grid-template-columns: 64px minmax(0, 1fr); }
+.log-btn kbd { background: none; color: inherit; box-shadow: inset 0 0 0 1px currentColor; opacity: .6; padding: 2px 5px; }
