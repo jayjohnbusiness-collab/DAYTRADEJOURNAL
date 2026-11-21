@@ -90,6 +90,8 @@
     const limit = M.num(S.settings.dailyLossLimit);
     const plan = S.plans[todayStr()];
     if (limit > 0 && net <= -limit) return { locked: true, reason: `You hit your daily loss limit of ${money(limit, false)}.` };
+    const ps = propState();
+    if (ps && ps.breached) return { locked: true, reason: `Your account is below its drawdown threshold of ${money(ps.threshold, false)}.` };
     if (plan && plan.maxTrades > 0 && tl.length >= plan.maxTrades) return { locked: true, reason: `You've taken ${plural(tl.length, 'trade')}, your max for today.` };
     return { locked: false, reason: '' };
   }
@@ -178,6 +180,52 @@
     return { tl, net, limit, used };
   }
 
+  // ---------------------------------------------------------------- prop account
+  const propRules = () => {
+    const p = S.settings.prop || {};
+    return { ...p, start: M.num(S.settings.startingBalance) };
+  };
+  /** Evaluation status for the configured prop rules, or null when off. */
+  function propState(extra) {
+    const p = S.settings.prop;
+    if (!p || !p.on) return null;
+    return M.propStatus(extra ? [...S.trades, extra] : S.trades, propRules());
+  }
+  const PROP_LABEL = { ok: 'On track', warning: 'Close to drawdown', breached: 'Drawdown breached', passed: 'Rules met' };
+
+  function renderProp() {
+    const el = $('#prop');
+    const ps = propState();
+    if (!ps) { el.innerHTML = ''; el.className = ''; return; }
+    const p = S.settings.prop;
+    const ddPct = p.maxDD > 0 ? Math.max(0, Math.min(1, ps.cushion / p.maxDD)) : 0;
+    const mode = { trailing: 'trailing', eod: 'end-of-day trailing', static: 'static' }[p.ddMode || 'trailing'];
+    const cons = num(p.consistency) > 0;
+    el.className = 'prop surface';
+    el.innerHTML = `
+      <div class="prop-h">
+        <div><h2>Evaluation</h2><p>${esc(S.settings.accountName || 'Account')} · ${money(M.num(S.settings.startingBalance), false)} · ${esc(mode)} drawdown${p.startDate ? ` · since ${esc(fmtDay(p.startDate, { month: 'short', day: 'numeric' }))}` : ''}</p></div>
+        ${(() => {
+          // Target hit but a rule (consistency, minimum days) still open: say so instead of "On track".
+          const pending = ps.status === 'ok' && ps.target > 0 && ps.profit >= ps.target && !ps.passed;
+          return `<span class="pill ${pending ? 'warning' : ps.status}">${pending ? 'Rules pending' : PROP_LABEL[ps.status]}</span>`;
+        })()}
+      </div>
+      ${ps.breached ? `<p class="prop-msg">Balance fell to the drawdown threshold on ${esc(fmtDay(ps.breachDate, { month: 'short', day: 'numeric' }))}. Most firms close the account at this point. Check your firm's dashboard.</p>` : ''}
+      <div class="prop-grid">
+        <div><span class="k">Profit target</span><b class="${cls(ps.profit)}">${money(ps.profit)}</b>
+          <div class="track"><i class="ok" style="width:${(ps.progress * 100).toFixed(1)}%"></i></div>
+          <small>${ps.target > 0 ? (ps.targetLeft > 0 ? `${money(ps.targetLeft, false)} to go of ${money(ps.target, false)}` : `Target of ${money(ps.target, false)} reached`) : 'No target set'}</small></div>
+        <div><span class="k">Drawdown room</span><b class="${ps.status === 'warning' || ps.breached ? 'loss' : ''}">${money(Math.max(0, ps.cushion), false)}</b>
+          <div class="track"><i class="${ddPct < 0.25 ? 'loss' : ddPct < 0.5 ? 'warn' : 'ok'}" style="width:${(ddPct * 100).toFixed(1)}%"></i></div>
+          <small>Threshold ${money(ps.threshold, false)}${ps.locked ? ' (no longer trailing)' : ''}</small></div>
+        <div><span class="k">Best day share</span><b class="${cons && !ps.consistencyOk ? 'loss' : ''}">${ps.consistencyPct === null ? '—' : `${ps.consistencyPct.toFixed(0)}%`}</b>
+          <small>${cons ? (ps.consistencyOk ? `Limit ${num(p.consistency)}% of profit` : `Over ${num(p.consistency)}%: needs ${money(ps.consistencyNeeds, false)} more profit`) : 'No consistency rule set'}</small></div>
+        <div><span class="k">Trading days</span><b>${ps.tradingDays}${ps.minDays ? ` / ${ps.minDays}` : ''}</b>
+          <small>${ps.minDays ? (ps.daysLeft ? `${plural(ps.daysLeft, 'more day')} needed` : 'Minimum met') : 'No minimum set'}</small></div>
+      </div>`;
+  }
+
   function renderToday() {
     const now = new Date();
     $('#today-date').textContent = now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
@@ -194,6 +242,7 @@
       : esc(tl.length ? `${plural(tl.length, 'trade')} · ${s.wins} won, ${s.losses} lost` : 'No trades yet today');
     $$('[data-act="log"]').forEach((b) => b.classList.toggle('locked', lk.locked));
     renderPlan();
+    renderProp();
     $('#limit-fill').style.width = `${used}%`;
     $('#limit-fill').className = used >= 100 ? 'loss' : used >= 50 ? 'warn' : '';
     $('#limit-bar').setAttribute('aria-valuenow', used.toFixed(0));
@@ -627,9 +676,10 @@
         <div class="f-grid three">
           <div class="f"><label for="lf-entry">Entry</label><input id="lf-entry" class="field num" inputmode="decimal" placeholder="0.00" value="${trade ? v(trade.entry) : ''}" ${trade ? 'autofocus' : ''}></div>
           <div class="f"><label for="lf-exit">Exit</label><input id="lf-exit" class="field num" inputmode="decimal" placeholder="0.00" value="${trade ? v(trade.exit) : ''}"></div>
-          <div class="f"><label for="lf-size">Size</label><input id="lf-size" class="field num" inputmode="decimal" placeholder="100" value="${trade ? v(trade.units) : ''}"></div>
+          <div class="f"><label for="lf-size">Size</label><input id="lf-size" class="field num" inputmode="decimal" placeholder="100" value="${trade ? v(trade.units) : ''}"><button type="button" class="size-link" data-act="calc-from-log">Size calculator</button></div>
         </div>
         <div class="preview"><div><span>Estimated P&amp;L</span><small id="lf-hint"></small></div><b id="lf-prev">$0.00</b></div>
+        <p class="lf-warn" id="lf-warn" role="status" hidden></p>
         <div class="f"><span class="lbl" id="lf-plan-l">Plan</span>
           <div class="seg full" role="group" aria-labelledby="lf-plan-l"><button type="button" data-plan="followed" aria-pressed="false">Followed plan</button><button type="button" data-plan="broke" aria-pressed="false">Broke plan</button></div>
           <small class="hint" id="lf-plan-hint"></small></div>
@@ -684,8 +734,23 @@
     ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
     drop.addEventListener('drop', (e) => { const file = e.dataTransfer.files[0]; if (file) attachImage(file); });
     syncAsset();
+    if (opts.prefill) applyPrefill(opts.prefill);
     preview();
     syncPlan();
+  }
+
+  /** Fill a new trade from the size calculator. */
+  function applyPrefill(pre) {
+    $('#lf-sym').value = pre.ticker || '';
+    $('#lf-entry').value = pre.entry || '';
+    $('#lf-size').value = pre.units || '';
+    form.touched.add('lf-size');
+    if (pre.direction) { form.side = pre.direction; $$('[data-side]').forEach((x) => x.setAttribute('aria-pressed', x.dataset.side === pre.direction)); }
+    if (pre.multiplier > 1) { form.asset = pre.multiplier === 100 && !Csv.futuresRoot(pre.ticker) ? 'OPTIONS' : 'FUTURES'; $('#lf-mult').value = pre.multiplier; syncAsset(); }
+    if (pre.stop) { form.riskMode = 'price'; $('#lf-riskmode').value = 'price'; $('#lf-risk-l').textContent = RISK_LABEL.price; $('#lf-risk').value = pre.stop; $('#lf-more').open = true; }
+    const q = $('#lf-quick'); if (q) q.value = '';
+    $('#lf-quick-hint') && ($('#lf-quick-hint').textContent = 'Filled in from the size calculator. Add the exit price when you close the trade.');
+    setTimeout(() => $('#lf-exit').focus(), 70);
   }
 
   // ---------- release 2: plan status, quick entry, per-symbol memory ----------
@@ -806,6 +871,103 @@
     const { r } = riskFor(base, net);
     el.textContent = `${money(net)}${Number.isFinite(r) ? `  ·  ${fR(r)}` : ''}`;
     el.className = `num ${cls(net)}`;
+    ruleWarning(net);
+  }
+
+  /** Warn in the log form when this trade would break the daily limit or the prop drawdown. */
+  function ruleWarning(net) {
+    const w = $('#lf-warn');
+    if (!w) return;
+    const date = $('#lf-date') ? $('#lf-date').value || todayStr() : todayStr();
+    const others = S.trades.filter((t) => t.id !== form.editingId);
+    const msgs = [];
+    const limit = M.num(S.settings.dailyLossLimit);
+    if (limit > 0 && date === todayStr()) {
+      const dayNet = others.filter((t) => t.date === date).reduce((a, t) => a + t.pnl, 0) + net;
+      if (dayNet <= -limit) msgs.push(`This trade puts today at ${money(r2(dayNet))}, past your ${money(limit, false)} daily loss limit.`);
+    }
+    if (S.settings.prop && S.settings.prop.on) {
+      const before = M.propStatus(others, propRules());
+      const after = M.propStatus([...others, { id: '__draft', date, time: $('#lf-time') ? $('#lf-time').value || '23:59' : '23:59', pnl: net }], propRules());
+      if (after.breached && !before.breached) msgs.push(`This trade would breach your drawdown threshold of ${money(after.threshold, false)}.`);
+      else if (after.status === 'warning' && before.status !== 'warning' && !after.breached) msgs.push(`This trade leaves ${money(after.cushion, false)} of drawdown room.`);
+    }
+    w.hidden = !msgs.length;
+    w.className = `lf-warn${msgs.length && !/breach|past/.test(msgs[0]) ? ' soft' : ''}`;
+    w.textContent = msgs.join(' ');
+  }
+
+  // ---------------------------------------------------------------- size calculator
+  const calc = { unit: 'dollars' };
+  function showCalc(pre = {}) {
+    calc.unit = S.settings.riskUnit || 'dollars';
+    const riskVal = calc.unit === 'percent' ? (S.settings.riskPct || 0.5) : (S.settings.riskPerTrade || 250);
+    openSheet('calc', 'Size calculator', `
+      <form id="calc-form" class="stack" novalidate>
+        <div class="f-grid">
+          <div class="f"><label for="cc-sym">Symbol</label><input id="cc-sym" class="field num upper" autocomplete="off" placeholder="NQ" value="${esc(pre.ticker || '')}" ${pre.ticker ? '' : 'autofocus'}></div>
+          <div class="f"><label for="cc-mult">$ per point</label><input id="cc-mult" class="field num" inputmode="decimal" value="${esc(pre.multiplier || 1)}"></div>
+          <div class="f"><label for="cc-entry">Entry</label><input id="cc-entry" class="field num" inputmode="decimal" placeholder="0.00" value="${esc(pre.entry || '')}" ${pre.ticker ? 'autofocus' : ''}></div>
+          <div class="f"><label for="cc-stop">Stop</label><input id="cc-stop" class="field num" inputmode="decimal" placeholder="0.00" value="${esc(pre.stop || '')}"></div>
+        </div>
+        <div class="f"><span class="lbl" id="cc-unit-l">Risk per trade</span>
+          <div class="f-grid">
+            <div class="seg full" role="group" aria-labelledby="cc-unit-l"><button type="button" data-cc-unit="dollars" aria-pressed="${calc.unit === 'dollars'}">Dollars</button><button type="button" data-cc-unit="percent" aria-pressed="${calc.unit === 'percent'}">Percent</button></div>
+            <input id="cc-risk" class="field num" inputmode="decimal" aria-label="Risk amount" value="${esc(riskVal)}">
+          </div>
+        </div>
+        <div class="calc-out" aria-live="polite"><b id="cc-units">—</b><span id="cc-detail">Enter an entry and a stop.</span></div>
+        <div class="calc-room" id="cc-room"></div>
+        <p class="lf-warn" id="cc-warn" hidden></p>
+      </form>`,
+      `<button class="btn" type="button" data-act="close">Close</button><span class="spacer"></span><button class="btn primary" type="button" data-act="calc-log" id="cc-go" disabled>Log this trade</button>`);
+    const f = $('#calc-form');
+    f.addEventListener('input', (e) => {
+      if (e.target.id === 'cc-sym') {
+        const root = Csv.futuresRoot(e.target.value);
+        $('#cc-mult').value = root ? Csv.FUTURES_POINT_VALUE[root] : (S.prefs[e.target.value.trim().toUpperCase()] || {}).multiplier || 1;
+      }
+      updateCalc();
+    });
+    f.addEventListener('submit', (e) => e.preventDefault());
+    if (pre.ticker && !pre.multiplier) { const root = Csv.futuresRoot(pre.ticker); if (root) $('#cc-mult').value = Csv.FUTURES_POINT_VALUE[root]; }
+    updateCalc();
+  }
+  function balanceNow() { return M.num(S.settings.startingBalance) + S.trades.reduce((a, t) => a + t.pnl, 0); }
+  function riskDollars() {
+    const v = num($('#cc-risk').value);
+    if (!(v > 0)) return NaN;
+    return calc.unit === 'percent' ? r2(balanceNow() * v / 100) : v;
+  }
+  function updateCalc() {
+    const risk = riskDollars();
+    const mult = num($('#cc-mult').value) || 1;
+    const res = M.positionSize({ risk, entry: num($('#cc-entry').value), stop: num($('#cc-stop').value), multiplier: mult });
+    const unitWord = mult > 1 ? 'contract' : 'share';
+    const out = $('#cc-units'), det = $('#cc-detail'), go = $('#cc-go');
+    calc.result = res;
+    if (!res) { out.textContent = '—'; det.textContent = Number.isFinite(risk) ? 'Enter an entry and a stop.' : 'Enter how much you want to risk.'; go.disabled = true; }
+    else if (res.units === 0) { out.textContent = `0 ${unitWord}s`; det.textContent = `One ${unitWord} risks ${money(res.perUnit, false)} (${res.points} pts), more than your ${money(risk, false)}. Tighten the stop or raise the risk.`; go.disabled = true; }
+    else {
+      out.textContent = plural(res.units, unitWord).replace(/^(\d+)/, (n) => Number(n).toLocaleString('en-US'));
+      det.textContent = `${res.direction === 'LONG' ? 'Long' : 'Short'} · risking ${money(res.actualRisk, false)} of ${money(risk, false)} · ${money(res.perUnit, false)} per ${unitWord} · ${res.points} pts to the stop`;
+      go.disabled = false;
+    }
+    // Room left today and on the account
+    const room = [];
+    const limit = M.num(S.settings.dailyLossLimit);
+    const todayNet = todayTrades().reduce((a, t) => a + t.pnl, 0);
+    let dayRoom = null, ddRoom = null;
+    if (limit > 0) { dayRoom = r2(limit + Math.min(0, todayNet)); room.push(`<span>Daily loss room <b>${money(Math.max(0, dayRoom), false)}</b></span>`); }
+    const ps = propState();
+    if (ps) { ddRoom = Math.max(0, ps.cushion); room.push(`<span>Drawdown room <b>${money(ddRoom, false)}</b></span>`); }
+    if (calc.unit === 'percent' && Number.isFinite(risk)) room.push(`<span>${num($('#cc-risk').value)}% of ${money(r2(balanceNow()), false)} = <b>${money(risk, false)}</b></span>`);
+    $('#cc-room').innerHTML = room.join('');
+    const warn = $('#cc-warn');
+    const actual = res && res.units ? res.actualRisk : 0;
+    const over = (dayRoom !== null && actual > dayRoom) ? 'daily loss room' : (ddRoom !== null && actual > ddRoom) ? 'drawdown room' : '';
+    warn.hidden = !over;
+    warn.textContent = over ? `A full stop-out (${money(actual, false)}) would exceed your ${over}.` : '';
   }
 
   function compressImage(file) {
@@ -940,6 +1102,23 @@
           <div class="add-row"><input id="st-new-rule" class="field" placeholder="Add a rule" maxlength="80" aria-label="New trading rule"><button class="btn" type="button" data-act="add-rule">Add</button></div></div>
         <div class="f"><span class="lbl">Mistake tags</span><div class="chips" id="st-mistakes">${s.mistakeTags.map((x) => pill(x, 'data-rm-mistake')).join('')}</div>
           <div class="add-row"><input id="st-new-mistake" class="field" placeholder="Add a mistake tag" maxlength="30" aria-label="New mistake tag"><button class="btn" type="button" data-act="add-mistake">Add</button></div></div>
+        <div class="f" id="st-prop"><span class="lbl">Prop account rules</span>
+          <label class="check"><input type="checkbox" id="pr-on" ${(s.prop || {}).on ? 'checked' : ''}> <span>Track an evaluation or funded account on Today. Starting balance above is the account size.</span></label>
+          <div class="f-grid" id="pr-fields">
+            <div class="f"><label for="pr-target">Profit target ($)</label><input id="pr-target" class="field num" inputmode="decimal" value="${esc((s.prop || {}).target ?? '')}"></div>
+            <div class="f"><label for="pr-dd">Max drawdown ($)</label><input id="pr-dd" class="field num" inputmode="decimal" value="${esc((s.prop || {}).maxDD ?? '')}"></div>
+            <div class="f"><label for="pr-mode">Drawdown type</label><select id="pr-mode" class="field">${[['trailing', 'Trailing (after each trade)'], ['eod', 'Trailing (end of day)'], ['static', 'Static']].map(([k, l]) => `<option value="${k}"${((s.prop || {}).ddMode || 'trailing') === k ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
+            <div class="f"><label for="pr-lock">Stops trailing at balance</label><input id="pr-lock" class="field num" inputmode="decimal" placeholder="Never" value="${esc((s.prop || {}).lockAt ?? '')}"></div>
+            <div class="f"><label for="pr-cons">Consistency rule (% of profit)</label><input id="pr-cons" class="field num" inputmode="decimal" placeholder="Off" value="${esc((s.prop || {}).consistency || '')}"></div>
+            <div class="f"><label for="pr-days">Minimum trading days</label><input id="pr-days" class="field num" inputmode="numeric" placeholder="None" value="${esc((s.prop || {}).minDays || '')}"></div>
+            <div class="f"><label for="pr-start">Evaluation started</label><input id="pr-start" class="field num" type="date" value="${esc((s.prop || {}).startDate || '')}"></div>
+          </div>
+          <p class="muted small">Enter your firm's current rules. Drawdown is tracked on closed trades only, so open-trade swings your firm may count aren't included.</p>
+        </div>
+        <div class="f"><span class="lbl">Default risk per trade</span>
+          <div class="f-grid"><div class="f"><label for="st-risk">Dollars</label><input id="st-risk" class="field num" inputmode="decimal" value="${esc(s.riskPerTrade ?? 250)}"></div>
+          <div class="f"><label for="st-riskpct">Percent of balance</label><input id="st-riskpct" class="field num" inputmode="decimal" value="${esc(s.riskPct ?? 0.5)}"></div></div>
+        </div>
         <div class="f st-keys" id="st-keys"><span class="lbl">Keyboard shortcuts</span>
           <label class="check"><input type="checkbox" id="st-shortcuts" ${S.settings.shortcuts !== false ? 'checked' : ''}> <span>Single-key shortcuts (W A S D, numbers, N, T…). Arrow keys, Esc and ? always work.</span></label>
           ${shortcutLegend()}
@@ -982,6 +1161,14 @@
     s.defaultMultiplier = Math.max(0, num($('#st-mult').value) || 1);
     s.opaque = $('#st-opaque').checked;
     s.shortcuts = $('#st-shortcuts').checked;
+    const optNum = (id) => { const v = num($(id).value); return Number.isFinite(v) && v > 0 ? v : null; };
+    s.prop = {
+      on: $('#pr-on').checked,
+      target: optNum('#pr-target') || 0, maxDD: optNum('#pr-dd') || 0, ddMode: $('#pr-mode').value,
+      lockAt: optNum('#pr-lock'), consistency: optNum('#pr-cons') || 0, minDays: optNum('#pr-days') || 0, startDate: $('#pr-start').value,
+    };
+    s.riskPerTrade = optNum('#st-risk') || 250;
+    s.riskPct = optNum('#st-riskpct') || 0.5;
     document.documentElement.classList.toggle('no-shortcuts', !s.shortcuts);
     applyOpaque();
     persistSettings(); closeSheet(); render(); toast('Settings saved');
@@ -1130,6 +1317,22 @@
   // ---------------------------------------------------------------- events
   const actions = {
     shortcuts: () => showShortcuts(),
+    calc: () => showCalc(),
+    'calc-from-log': () => {
+      const pre = { ticker: $('#lf-sym').value.trim().toUpperCase(), entry: $('#lf-entry').value, multiplier: form.asset === 'FUTURES' ? $('#lf-mult').value : form.asset === 'OPTIONS' ? 100 : 1 };
+      if (form.riskMode === 'price') pre.stop = $('#lf-risk').value;
+      showCalc(pre);
+    },
+    'calc-log': () => {
+      const res = calc.result; if (!res || !res.units) return;
+      S.settings.riskUnit = calc.unit;
+      if (calc.unit === 'percent') S.settings.riskPct = num($('#cc-risk').value); else S.settings.riskPerTrade = num($('#cc-risk').value);
+      persistSettings();
+      const pre = { ticker: $('#cc-sym').value.trim().toUpperCase(), entry: $('#cc-entry').value, stop: $('#cc-stop').value, units: res.units, multiplier: num($('#cc-mult').value) || 1, direction: res.direction };
+      const lk = lockState();
+      if (lk.locked) { showGate(lk); return; }
+      showLog(null, { prefill: pre });
+    },
     log: () => { const lk = lockState(); if (lk.locked) showGate(lk); else showLog(null); },
     'log-anyway': () => showLog(null, { forceBroke: true }),
     plan: () => showPlanSheet(),
@@ -1212,6 +1415,12 @@
     ['[data-mood]', (b) => { form.mood = b.dataset.mood; $$('[data-mood]').forEach((x) => x.setAttribute('aria-pressed', x === b)); }],
     ['[data-mistake]', (b) => { const k = b.dataset.mistake; if (form.mistakes.has(k)) form.mistakes.delete(k); else form.mistakes.add(k); b.setAttribute('aria-pressed', form.mistakes.has(k)); }],
     ['[data-rm-setup]', (b) => { S.settings.strategies = S.settings.strategies.filter((x) => x !== b.dataset.rmSetup); persistSettings(); b.closest('.chip').remove(); }],
+    ['[data-cc-unit]', (b) => {
+      calc.unit = b.dataset.ccUnit;
+      $$('[data-cc-unit]').forEach((x) => x.setAttribute('aria-pressed', x === b));
+      $('#cc-risk').value = calc.unit === 'percent' ? (S.settings.riskPct || 0.5) : (S.settings.riskPerTrade || 250);
+      updateCalc();
+    }],
     ['[data-bg]', (b) => {
       S.settings.background = b.dataset.bg; persistSettings(); applyBackground();
       $$('[data-bg]').forEach((x) => x.setAttribute('aria-pressed', x === b));
@@ -1265,6 +1474,7 @@
       [['N'], 'Log a trade'],
       [['/'], 'Search the journal'],
       [['P'], "Today's plan"],
+      [['C'], 'Size calculator'],
       [['I'], 'Import a CSV'],
       [['T'], 'Switch light or dark'],
       [[','], 'Settings'],
@@ -1334,6 +1544,7 @@
       '/': () => { goSection(1); setTimeout(() => { setView('journal'); $('#q').focus(); }, 30); },
       p: () => { if (S.view !== 'today') goSection(0); showPlanSheet(); },
       i: () => showImport(),
+      c: () => showCalc(),
       t: () => toggleTheme(),
       ',': () => showSettings(),
     };
