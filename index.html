@@ -131,6 +131,8 @@
           <dl class="at-facts" id="at-facts"></dl>
         </section>
 
+        <section class="plan recap" id="recap" aria-label="Day wrap-up" hidden></section>
+
         <section class="plan goals" id="goals" aria-label="Monthly goals and streaks"></section>
 
         <div id="prop"></div>
@@ -186,6 +188,8 @@
         </div>
         <div class="toolbar more-filters" id="more-filters">
           <select class="field" id="f-setup" aria-label="Filter by setup"></select>
+          <select class="field" id="f-grade" aria-label="Filter by grade"><option value="">Any grade</option><option value="A">A trades</option><option value="B">B trades</option><option value="C">C trades</option><option value="auto">Graded by rules</option><option value="mine">Graded by me</option><option value="none">Not graded</option></select>
+          <select class="field" id="f-acct" aria-label="Filter by account" hidden></select>
           <select class="field" id="f-side" aria-label="Filter by side"><option value="">Long and short</option><option value="LONG">Long only</option><option value="SHORT">Short only</option></select>
           <label class="date-f"><span>From</span><input class="field num" type="date" id="f-from"></label>
           <label class="date-f"><span>To</span><input class="field num" type="date" id="f-to"></label>
@@ -209,6 +213,7 @@
             <button class="tool" type="button" data-act="cal-prev" aria-label="Previous month"><svg class="icon"><use href="#i-chevl"/></svg></button>
             <h1 id="t-cal"></h1>
             <button class="tool" type="button" data-act="cal-next" aria-label="Next month"><svg class="icon"><use href="#i-chev"/></svg></button>
+            <button class="btn report-btn" type="button" data-act="report">Monthly report</button>
           </div>
           <div class="cal-sum">
             <div><span>Month</span><b id="cal-net"></b></div>
@@ -247,6 +252,7 @@
           <div class="sec"><h2>Symbols</h2><p class="lede" id="ins-sym-lede"></p><div class="drows" id="ins-syms"></div></div>
           <div class="sec"><h2>Mistakes</h2><p class="lede" id="ins-mis-lede"></p><div class="drows" id="ins-mis"></div></div>
           <div class="sec"><h2>Grades</h2><p class="lede" id="ins-grade-lede"></p><div class="drows" id="ins-grades"></div></div>
+          <div class="sec"><h2>Exits</h2><p class="lede" id="ins-exit-lede"></p><div class="xrows" id="ins-exits"></div></div>
           <div class="sec"><h2>Plan discipline</h2><p class="lede" id="ins-plan-lede"></p><div class="drows" id="ins-plan"></div></div>
         </div>
       </section>
