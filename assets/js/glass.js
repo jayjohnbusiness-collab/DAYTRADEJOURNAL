@@ -6,9 +6,9 @@
    - iOS 27 optical model and default values (paraxial lens, frost, rim
      hairline, rim-light lobes, indicator lens) from sdegenaar/liquid_glass_widgets
      (MIT, © 2024–2026 Sebastian Degenaar).
-   Glass shapes follow DOM elements tagged [data-glass]. Per the iOS 26/27 rule
-   "glass is a platter, not a wrapper", only navigation and floating chrome
-   (rail, tab bar, action button, side panel) should be tagged.
+   Glass shapes follow DOM elements tagged [data-glass] (up to 8 at once):
+   the rail, tab bar, action button and side panel, plus the Today cards
+   (Net P&L, Evaluation, Weekly review), which are clipped to the scroll pane.
    ===================================================================== */
 window.ZGlass = (() => {
   'use strict';
@@ -115,14 +115,15 @@ window.ZGlass = (() => {
     return max(max(u_clip.x - p.x, p.x - u_clip.z), max(u_clip.y - p.y, p.y - u_clip.w));
   }
   float field(vec2 p){
-    float d = 1e5;
+    float chrome = 1e5;   // navigation glass: nearby pieces melt together (tab bar + button)
+    float cards = 1e5;    // content cards clipped to the pane: never merge with anything
     for (int i = 0; i < 8; i++) {
       if (i >= u_n) break;
       float s = sdRR(p, u_rect[i].xy, u_rect[i].zw, u_prm[i].x);
-      if (u_prm[i].y > 0.5) s = max(s, clipD(p));
-      d = smin(d, s, 18.0);   // liquid merge between nearby shapes
+      if (u_prm[i].y > 0.5) cards = min(cards, max(s, clipD(p)));
+      else chrome = smin(chrome, s, 18.0);
     }
-    return d;
+    return min(chrome, cards);
   }
   vec2 fieldN(vec2 p){
     vec2 g = vec2(field(p + vec2(1.0, 0.0)) - field(p - vec2(1.0, 0.0)),

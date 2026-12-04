@@ -196,12 +196,13 @@
   function renderProp() {
     const el = $('#prop');
     const ps = propState();
-    if (!ps) { el.innerHTML = ''; el.className = ''; return; }
+    if (!ps) { el.innerHTML = ''; el.className = ''; el.removeAttribute('data-glass'); el.removeAttribute('data-clip'); return; }
     const p = S.settings.prop;
     const ddPct = p.maxDD > 0 ? Math.max(0, Math.min(1, ps.cushion / p.maxDD)) : 0;
     const mode = { trailing: 'trailing', eod: 'end-of-day trailing', static: 'static' }[p.ddMode || 'trailing'];
     const cons = num(p.consistency) > 0;
-    el.className = 'prop surface';
+    el.className = 'prop';
+    el.setAttribute('data-glass', ''); el.setAttribute('data-clip', '');
     el.innerHTML = `
       <div class="prop-h">
         <div><h2>Evaluation</h2><p>${esc(S.settings.accountName || 'Account')} · ${money(M.num(S.settings.startingBalance), false)} · ${esc(mode)} drawdown${p.startDate ? ` · since ${esc(fmtDay(p.startDate, { month: 'short', day: 'numeric' }))}` : ''}</p></div>
