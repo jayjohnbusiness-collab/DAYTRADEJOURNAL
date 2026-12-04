@@ -35,6 +35,25 @@
   const BAD = ['FOMO', 'Anxious', 'Revenge', 'Greedy'];
   const GRADES = ['A', 'B', 'C'];
   const GRADE_HELP = { A: 'Followed the process: right setup, size and exit.', B: 'Mostly to plan, with a small slip.', C: 'Off plan: forced, chased or mismanaged.' };
+  const GRADE_NOTE = 'How well you ran the trade, win or lose.';
+  const autoOn = () => S.settings.autoGrade !== false;
+  const gradeCuts = () => ({ ...M.AUTO_GRADE, ...(S.settings.gradeCutoffs || {}) });
+  const gradeOpts = () => ({ lossLimit: S.settings.dailyLossLimit, setups: S.settings.strategies, cutoffs: gradeCuts() });
+  let gradeCache = { src: null, key: '', map: new Map() };
+  /** Automatic grades for the trades on screen, recomputed only when trades or settings change. */
+  function gradeMap() {
+    const key = JSON.stringify(gradeOpts());
+    if (gradeCache.src !== S.trades || gradeCache.key !== key) gradeCache = { src: S.trades, key, map: M.autoGrades(S.trades, gradeOpts()) };
+    return gradeCache.map;
+  }
+  /** The grade to show: yours if you set one, otherwise the automatic one (when on). */
+  function gradeOf(t) {
+    const info = autoOn() ? gradeMap().get(t.id) || null : null;
+    if (t.grade) return { grade: t.grade, auto: false, info };
+    if (info) return { grade: info.grade, auto: true, info };
+    return null;
+  }
+  const gradeWhy = (info) => (info.reasons.length ? info.reasons.map((r) => `${r.text} (−${r.pts})`).join(' · ') : 'No problems found');
   const RISK_LABEL = { price: 'Stop price', dollars: '$ risk', points: 'Risk (pts)', rr: 'R multiple' };
 
   // ---------------------------------------------------------------- state
@@ -219,7 +238,7 @@
     const picking = S.sel && !showDate;
     return `<button type="button" class="row" data-trade="${esc(t.id)}"${picking ? ` aria-pressed="${S.sel.has(String(t.id))}"` : ''}>${picking ? '<span class="pick" aria-hidden="true"><svg class="icon"><use href="#i-check"/></svg></span>' : ''}
       <span class="t num">${esc(when)}</span>
-      <span class="sym">${esc(t.ticker)}${t.grade ? `<span class="grade g-${t.grade.toLowerCase()}" title="Grade ${t.grade}">${t.grade}</span>` : ''}${t.mistakes && t.mistakes.length ? '<span class="flag" title="Has a mistake tag"></span>' : ''}${t.planStatus === 'broke' ? '<span class="flag warn" title="Broke plan"></span>' : ''}${t.screenshot ? '<svg class="icon tiny" aria-label="Has screenshot"><use href="#i-image"/></svg>' : ''}</span>
+      <span class="sym">${esc(t.ticker)}${(() => { const g = gradeOf(t); return g ? `<span class="grade g-${g.grade.toLowerCase()}${g.auto ? ' auto' : ''}" title="${g.auto ? `Automatic grade ${g.grade}: ${esc(gradeWhy(g.info))}` : `Your grade: ${g.grade}`}">${g.grade}</span>` : ''; })()}${t.mistakes && t.mistakes.length ? '<span class="flag" title="Has a mistake tag"></span>' : ''}${t.planStatus === 'broke' ? '<span class="flag warn" title="Broke plan"></span>' : ''}${t.screenshot ? '<svg class="icon tiny" aria-label="Has screenshot"><use href="#i-image"/></svg>' : ''}</span>
       <span class="side">${sideLabel(t.direction)}</span>
       <span class="setup">${esc(t.setup)}${t.history && t.history.length ? ' <span class="edited">edited</span>' : ''}</span>
       <span class="r num">${fR(t.rMultiple)}</span>
@@ -282,7 +301,7 @@
     pb.name = name; pb.shot = page.shot || null;
     const list = S.trades.filter((t) => t.setup === name);
     const s = summary(list);
-    const grades = M.groupBy(list.filter((t) => t.grade), (t) => t.grade, GRADES).filter((r) => r.count);
+    const grades = M.groupBy(list.filter((t) => gradeOf(t)), (t) => gradeOf(t).grade, GRADES).filter((r) => r.count);
     const recent = [...list].sort((a, b) => ts(b) - ts(a)).slice(0, 5);
     openSheet('playbook', name, `
       <div class="kpis pb-kpis">${[
@@ -704,13 +723,18 @@
     $('#ins-setups').innerHTML = divRows(setups, (r) => r.key, null, 'playbook');
     $('#ins-setup-lede').innerHTML = setups.length ? `<b>${esc(setups[0].key)}</b> carries your P&amp;L.${setups.length > 1 && setups[setups.length - 1].net < 0 ? ` <b>${esc(setups[setups.length - 1].key)}</b> gives it back.` : ''} Pick a setup to open its playbook page.` : '';
 
-    const graded = list.filter((t) => t.grade);
-    const grades = M.groupBy(graded, (t) => t.grade, GRADES).filter((r) => r.count);
+    const graded = list.filter((t) => gradeOf(t));
+    const grades = M.groupBy(graded, (t) => gradeOf(t).grade, GRADES).filter((r) => r.count);
+    const mine = list.filter((t) => t.grade && gradeMap().get(t.id));
+    const rank = { A: 3, B: 2, C: 1 };
+    const harsher = mine.filter((t) => rank[t.grade] < rank[gradeMap().get(t.id).grade]).length;
+    const kinder = mine.filter((t) => rank[t.grade] > rank[gradeMap().get(t.id).grade]).length;
+    const autoCount = graded.filter((t) => !t.grade).length;
     $('#ins-grades').innerHTML = divRows(grades, (r) => `Grade ${r.key}`,
       list.length ? emptyCta('Grade trades A, B or C when you log them to see whether good process pays.', [['log', 'Log trade']]) : null);
     const ga = grades.find((r) => r.key === 'A'), gc = grades.find((r) => r.key === 'C');
     $('#ins-grade-lede').innerHTML = grades.length
-      ? `${ga ? `A trades: <b class="num ${cls(ga.net)}">${short(ga.net)}</b> at ${ga.winRate.toFixed(0)}% wins.` : ''}${gc ? ` C trades: <b class="num ${cls(gc.net)}">${short(gc.net)}</b>.` : ''} ${plural(graded.length, 'trade')} of ${list.length} graded.`
+      ? `${ga ? `A trades: <b class="num ${cls(ga.net)}">${short(ga.net)}</b> at ${ga.winRate.toFixed(0)}% wins.` : ''}${gc ? ` C trades: <b class="num ${cls(gc.net)}">${short(gc.net)}</b>.` : ''} ${autoOn() ? `${plural(graded.length - autoCount, 'trade')} graded by you, ${autoCount} automatically.` : `${plural(graded.length, 'trade')} of ${list.length} graded.`}${autoOn() && mine.length ? ` Of the ${plural(mine.length, 'trade')} you graded, ${harsher || kinder ? [harsher ? `${harsher} ${harsher === 1 ? 'was' : 'were'} graded lower than the rules` : '', kinder ? `${kinder} ${kinder === 1 ? 'was' : 'were'} graded higher${harsher ? '' : ' than the rules'}` : ''].filter(Boolean).join(' and ') : 'all match the rules'}.` : ''}`
       : '';
 
     const hours = M.groupBy(list, hourOf).sort((a, b) => a.key - b.key);
@@ -1036,7 +1060,14 @@
     openSheet('trade', `${t.ticker} · ${sideLabel(t.direction)}`, `
       <div><p class="muted">${esc(fmtDay(t.date, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }))} at ${esc(t.time)}</p>
       <div class="big-pl ${cls(t.pnl)}">${money(t.pnl)}</div><p class="num muted">${fR(t.rMultiple)}${t.riskDollars ? ` · risked ${money(t.riskDollars, false)}` : ''}</p></div>
-      <div class="chips">${multiAcct() ? `<span class="chip static">${esc(acctName(acctOf(t)))}</span>` : ''}${t.grade ? `<span class="chip static">Grade ${esc(t.grade)}</span>` : ''}<button type="button" class="chip" data-act="playbook" data-setup="${esc(t.setup)}" aria-label="${esc(t.setup)}: open playbook page">${esc(t.setup)}</button><span class="chip static">${esc(t.emotion)}</span>${t.planStatus ? `<span class="chip static${t.planStatus === 'broke' ? ' bad' : ''}">${t.planStatus === 'broke' ? 'Broke plan' : 'Followed plan'}</span>` : ''}${(t.mistakes || []).map((m) => `<span class="chip static bad">${esc(m)}</span>`).join('')}</div>
+      <div class="chips">${multiAcct() ? `<span class="chip static">${esc(acctName(acctOf(t)))}</span>` : ''}${(() => { const g = gradeOf(t); return g ? `<span class="chip static">Grade ${esc(g.grade)}${g.auto ? ' · auto' : ''}</span>` : ''; })()}<button type="button" class="chip" data-act="playbook" data-setup="${esc(t.setup)}" aria-label="${esc(t.setup)}: open playbook page">${esc(t.setup)}</button><span class="chip static">${esc(t.emotion)}</span>${t.planStatus ? `<span class="chip static${t.planStatus === 'broke' ? ' bad' : ''}">${t.planStatus === 'broke' ? 'Broke plan' : 'Followed plan'}</span>` : ''}${(t.mistakes || []).map((m) => `<span class="chip static bad">${esc(m)}</span>`).join('')}</div>
+      ${(() => {
+        const g = gradeOf(t);
+        if (!g || !g.info) return '';
+        const i = g.info;
+        const head = g.auto ? `Automatic grade ${i.grade} · ${i.score}/100` : i.grade === t.grade ? `You graded ${t.grade}; the rules agree (${i.score}/100)` : `You graded ${t.grade}; the rules say ${i.grade} (${i.score}/100)`;
+        return `<div class="auto-why"><p class="lbl-s">${esc(head)}</p>${i.reasons.length ? `<ul>${i.reasons.map((r) => `<li><span>${esc(r.text)}</span><b class="num">−${r.pts}</b></li>`).join('')}</ul>` : `<p class="muted small">${i.partial ? 'No problems found in what an import can show: plan, loss limit, size and mistakes.' : 'Followed the plan, sized normally, stop in place, no mistakes tagged.'}</p>`}${i.partial ? '<p class="muted small">Imported trade: stop, setup and mindset weren\'t checked. Edit it to add them.</p>' : ''}</div>`;
+      })()}
       <div class="dl">
         <div><span>Entry</span><b>${M.num(t.entry).toFixed(2)}</b></div><div><span>Exit</span><b>${M.num(t.exit).toFixed(2)}</b></div><div><span>Stop</span><b>${stop}</b></div>
         <div><span>Size</span><b>${esc(t.units)}${t.multiplier > 1 ? ` × ${esc(t.multiplier)}` : ''}</b></div><div><span>Points</span><b>${pts >= 0 ? '+' : ''}${r2(pts)}</b></div><div><span>Fees</span><b>${money(M.num(t.fees), false)}</b></div>
@@ -1099,7 +1130,7 @@
         <div class="f-grid">
           <div class="f"><span class="lbl" id="lf-grade-l">Grade</span>
             <div class="seg full grades" role="group" aria-labelledby="lf-grade-l" aria-describedby="lf-grade-hint">${GRADES.map((g) => `<button type="button" data-grade="${g}" aria-pressed="${form.grade === g}" aria-label="Grade ${g}: ${GRADE_HELP[g]}">${g}</button>`).join('')}</div>
-            <small class="hint" id="lf-grade-hint">${form.grade ? GRADE_HELP[form.grade] : 'How well you ran the trade, win or lose. Optional.'}</small></div>
+            <small class="hint" id="lf-grade-hint">${form.grade ? GRADE_HELP[form.grade] : `${GRADE_NOTE} Optional.`}</small></div>
           ${multiAcct() ? `<div class="f"><label for="lf-acct">Account</label><select id="lf-acct" class="field">${accounts().map((a) => `<option value="${esc(a.id)}"${a.id === (trade && !opts.duplicate ? acctOf(trade) : trade ? acctOf(trade) : newTradeAcct()) ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></div>` : ''}
         </div>
         <details class="more" id="lf-more" ${editing ? 'open' : ''}><summary><svg class="icon"><use href="#i-chev"/></svg>More details</summary>
@@ -1146,7 +1177,7 @@
       preview(); syncPlan();
     });
     f.addEventListener('submit', (e) => { e.preventDefault(); saveTrade(); });
-    $('#lf-riskmode').addEventListener('change', (e) => { form.riskMode = e.target.value; $('#lf-risk-l').textContent = RISK_LABEL[form.riskMode]; preview(); });
+    $('#lf-riskmode').addEventListener('change', (e) => { form.riskMode = e.target.value; $('#lf-risk-l').textContent = RISK_LABEL[form.riskMode]; preview(); syncAutoGrade(); });
     $('#lf-shot').addEventListener('change', (e) => attachImage(e.target.files[0]));
     const drop = $('#lf-drop');
     ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); }));
@@ -1173,12 +1204,36 @@
   }
 
   // ---------- release 2: plan status, quick entry, per-symbol memory ----------
+  /** Grade the trade being typed against the same rules, and show it next to the A/B/C buttons. */
+  function syncAutoGrade() {
+    const hint = $('#lf-grade-hint');
+    if (!hint) return;
+    const base = draft();
+    const ok = [base.entry, base.exit, base.units].every((x) => x > 0);
+    let info = null;
+    if (autoOn() && ok) {
+      const net = M.netPnl(base);
+      const { risk, r } = riskFor(base, net);
+      const d = {
+        id: '__draft', date: $('#lf-date').value || todayStr(), time: $('#lf-time').value || '23:59', ticker: $('#lf-sym').value.trim().toUpperCase(),
+        units: base.units, pnl: net, riskDollars: risk ? risk.dollarRisk : null, rMultiple: r, planStatus: form.plan || null,
+        mistakes: [...form.mistakes], emotion: form.mood, setup: $('#lf-setup').value.trim() || 'Unspecified',
+      };
+      info = M.autoGrades([...S.trades.filter((t) => t.id !== form.editingId), d], gradeOpts()).get('__draft');
+    }
+    $$('[data-grade]').forEach((x) => x.classList.toggle('suggested', !form.grade && !!info && x.dataset.grade === info.grade));
+    const why = info ? (info.reasons.length ? info.reasons.map((x) => x.text).join(', ') : 'no problems found') : '';
+    if (form.grade) hint.textContent = info && info.grade !== form.grade ? `Your grade. The rules say ${info.grade}: ${why}.` : GRADE_HELP[form.grade];
+    else hint.textContent = info ? `Auto: ${info.grade} (${info.score}/100), ${why}. Tap a grade to set your own.` : autoOn() ? `${GRADE_NOTE} Graded automatically once entry, exit and size are in.` : `${GRADE_NOTE} Optional.`;
+  }
+
   function syncPlan() {
     const date = $('#lf-date').value || todayStr();
     const sug = suggestPlan(date, $('#lf-setup').value.trim(), form.editingId);
     if (!form.planTouched) form.plan = sug.status;
     $$('[data-plan]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.plan === form.plan));
     $('#lf-plan-hint').textContent = form.forceBroke ? 'Logged after you were done for the day.' : form.planTouched ? (sug.status && sug.status !== form.plan ? `Suggestion was "${sug.status === 'broke' ? 'Broke plan' : 'Followed plan'}": ${sug.why}` : '') : sug.why;
+    syncAutoGrade();
   }
 
   /** "NQ short 21040 21010 2 stop 21050 fees 4.12" -> fields. Order of numbers: entry, exit, size. */
@@ -1561,6 +1616,13 @@
         <div class="f"><label for="st-be">Breakeven trades in win rate</label>
           <select id="st-be" class="field">${[['exclude', 'Leave them out (wins ÷ wins and losses)'], ['win', 'Count them as wins'], ['loss', 'Count them as losses']].map(([k, l]) => `<option value="${k}"${(s.breakeven || 'exclude') === k ? ' selected' : ''}>${l}</option>`).join('')}</select>
           <small class="hint">A breakeven trade closes at exactly $0 after fees.${(() => { const n = S.trades.filter((t) => t.pnl === 0).length; return n ? ` You have ${plural(n, 'one')} here.` : ''; })()}</small></div>
+        <div class="f" id="st-auto"><span class="lbl">Automatic grades</span>
+          <label class="check"><input type="checkbox" id="st-autograde" ${autoOn() ? 'checked' : ''}> <span>Grade trades you haven't graded yourself. Your own grade always wins.</span></label>
+          <div class="f-grid">
+            <div class="f"><label for="st-ga">A from score</label><input id="st-ga" class="field num" inputmode="numeric" value="${esc(gradeCuts().a)}"></div>
+            <div class="f"><label for="st-gb">B from score</label><input id="st-gb" class="field num" inputmode="numeric" value="${esc(gradeCuts().b)}"></div>
+          </div>
+          <small class="hint">Every trade starts at 100; profit doesn't count. Points off: broke the plan or traded after the loss limit 30, lost more than 1.2R 30, each mistake tag 15, size 1.5× your usual 15, FOMO, anxious or revenge 10, no stop 5, setup not in your playbook 5. Imported trades skip the stop, setup and mindset checks.</small></div>
         <div class="f st-keys" id="st-keys"><span class="lbl">Keyboard shortcuts</span>
           <label class="check"><input type="checkbox" id="st-shortcuts" ${S.settings.shortcuts !== false ? 'checked' : ''}> <span>Single-key shortcuts (W A S D, numbers, N, T…). Arrow keys, Esc and ? always work.</span></label>
           ${shortcutLegend()}
@@ -1611,6 +1673,10 @@
       };
     }
     s.breakeven = $('#st-be').value;
+    s.autoGrade = $('#st-autograde').checked;
+    const ga = Math.round(num($('#st-ga').value)), gb = Math.round(num($('#st-gb').value));
+    const a = Number.isFinite(ga) ? Math.min(100, Math.max(1, ga)) : M.AUTO_GRADE.a;
+    s.gradeCutoffs = { a, b: Number.isFinite(gb) ? Math.min(a - 1, Math.max(0, gb)) : Math.min(a - 1, M.AUTO_GRADE.b) };
     M.setBreakeven(s.breakeven);
     s.defaultFees = Math.max(0, num($('#st-fees').value) || 0);
     s.defaultMultiplier = Math.max(0, num($('#st-mult').value) || 1);
@@ -1977,8 +2043,8 @@
     ['[data-res]', (b) => { S.filters.res = b.dataset.res; S.dayLimit = 20; $$('[data-res]').forEach((x) => x.setAttribute('aria-pressed', x === b)); renderJournal(); }],
     ['[data-side]', (b) => { form.side = b.dataset.side; $$('[data-side]').forEach((x) => x.setAttribute('aria-pressed', x === b)); preview(); }],
     ['[data-asset]', (b) => { form.asset = b.dataset.asset; form.assetAuto = false; syncAsset(); preview(); }],
-    ['[data-mood]', (b) => { form.mood = b.dataset.mood; $$('[data-mood]').forEach((x) => x.setAttribute('aria-pressed', x === b)); }],
-    ['[data-mistake]', (b) => { const k = b.dataset.mistake; if (form.mistakes.has(k)) form.mistakes.delete(k); else form.mistakes.add(k); b.setAttribute('aria-pressed', form.mistakes.has(k)); }],
+    ['[data-mood]', (b) => { form.mood = b.dataset.mood; $$('[data-mood]').forEach((x) => x.setAttribute('aria-pressed', x === b)); syncAutoGrade(); }],
+    ['[data-mistake]', (b) => { const k = b.dataset.mistake; if (form.mistakes.has(k)) form.mistakes.delete(k); else form.mistakes.add(k); b.setAttribute('aria-pressed', form.mistakes.has(k)); syncAutoGrade(); }],
     ['[data-rm-setup]', (b) => { S.settings.strategies = S.settings.strategies.filter((x) => x !== b.dataset.rmSetup); persistSettings(); b.closest('.chip').remove(); }],
     ['[data-cc-unit]', (b) => {
       calc.unit = b.dataset.ccUnit;
@@ -1998,7 +2064,7 @@
     ['[data-grade]', (b) => {
       form.grade = form.grade === b.dataset.grade ? null : b.dataset.grade;
       $$('[data-grade]').forEach((x) => x.setAttribute('aria-pressed', x.dataset.grade === form.grade));
-      $('#lf-grade-hint').textContent = form.grade ? GRADE_HELP[form.grade] : 'How well you ran the trade, win or lose. Optional.';
+      syncAutoGrade();
     }],
     ['[data-plan]', (b) => { form.plan = form.plan === b.dataset.plan ? null : b.dataset.plan; form.planTouched = true; syncPlan(); }],
     ['[data-plan-setup]', (b) => b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true')],

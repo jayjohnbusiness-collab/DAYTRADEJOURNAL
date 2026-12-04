@@ -341,6 +341,67 @@
     };
   }
 
+  /**
+   * Suggested A/B/C grades from how a trade was run, never from whether it made money.
+   * Every trade starts at 100 and loses points for each problem found.
+   * opts: { lossLimit, setups: [names], cutoffs: { a: 85, b: 60 } }
+   * Returns Map(id -> { grade, score, reasons: [{ text, pts }], partial }).
+   * Imported trades (id starting "csv") have no stop, setup or mindset to check,
+   * so those checks are skipped and the grade is marked partial.
+   */
+  const AUTO_GRADE = { a: 85, b: 60 };
+  const isImported = (t) => String(t.id).startsWith('csv') || t.source === 'csv';
+  function autoGrades(trades, opts = {}) {
+    const cut = { ...AUTO_GRADE, ...(opts.cutoffs || {}) };
+    const limit = num(opts.lossLimit);
+    const setups = new Set(opts.setups || []);
+    const out = new Map();
+    // Usual size per symbol: the median of that symbol's trades.
+    const sizes = new Map();
+    for (const t of trades) {
+      const u = num(t.units);
+      if (!(u > 0)) continue;
+      const k = String(t.ticker || '').toUpperCase();
+      if (!sizes.has(k)) sizes.set(k, []);
+      sizes.get(k).push(u);
+    }
+    const median = (a) => { const s = [...a].sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+    // Day's P&L before each trade, in time order.
+    const before = new Map();
+    const byDay = new Map();
+    for (const t of trades) { if (!byDay.has(t.date)) byDay.set(t.date, []); byDay.get(t.date).push(t); }
+    for (const list of byDay.values()) {
+      let cum = 0;
+      for (const t of sortChronological(list)) { before.set(t.id, cum); cum += num(t.pnl); }
+    }
+    for (const t of trades) {
+      const reasons = [];
+      const hit = (text, pts) => reasons.push({ text, pts });
+      const imported = isImported(t);
+      const after = limit > 0 && (before.get(t.id) || 0) <= -limit;
+      if (after) hit('Taken after the daily loss limit', 30);
+      else if (t.planStatus === 'broke') hit('Broke the day\'s plan', 30);
+      if (Number.isFinite(t.rMultiple) && t.rMultiple < -1.2) hit(`Lost ${Math.abs(t.rMultiple).toFixed(1)}R, more than planned`, 30);
+      const mis = (t.mistakes || []).filter(Boolean);
+      if (mis.length) hit(`Mistake${mis.length > 1 ? 's' : ''}: ${mis.join(', ')}`, Math.min(45, 15 * mis.length));
+      const k = String(t.ticker || '').toUpperCase();
+      const others = sizes.get(k) || [];
+      if (others.length >= 4) {
+        const usual = median(others);
+        const x = num(t.units) / usual;
+        if (usual > 0 && x >= 1.5) hit(`Size ${x.toFixed(1)}× your usual ${k}`, 15);
+      }
+      if (!imported) {
+        if (!(num(t.riskDollars) > 0)) hit('No stop entered', 5);
+        if (RISKY_EMOTIONS.includes(t.emotion)) hit(`Mindset: ${t.emotion}`, 10);
+        if (!t.setup || t.setup === 'Unspecified' || (setups.size && !setups.has(t.setup))) hit('Setup isn\'t one of your playbook setups', 5);
+      }
+      const score = Math.max(0, 100 - reasons.reduce((a, r) => a + r.pts, 0));
+      out.set(t.id, { grade: score >= cut.a ? 'A' : score >= cut.b ? 'B' : 'C', score, reasons, partial: imported });
+    }
+    return out;
+  }
+
   const fmtMoney = (n) => {
     const v = Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     return `${n < 0 ? '-' : n > 0 ? '+' : ''}$${v}`;
@@ -458,6 +519,6 @@
     pointDiff, grossPnl, netPnl, computeRisk, computeR, streaks, equityCurve, maxDrawdown,
     summarize, groupBy, byHour, byWeekday, hourLabel, primeWindow, dailyPnl, rDistribution,
     discipline, insights, fmtMoney, WEEKDAYS, RISKY_EMOTIONS,
-    setBreakeven, dayStreaks, monthGoals,
+    setBreakeven, dayStreaks, monthGoals, autoGrades, AUTO_GRADE,
   };
 });
