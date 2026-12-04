@@ -84,3 +84,42 @@ test('insights returns guidance strings', () => {
   assert.ok(out.length >= 2);
   assert.ok(out.some((s) => s.includes('FOMO')));
 });
+
+test('breakeven trades: left out, counted as wins or counted as losses', () => {
+  const list = [T({ pnl: 100 }), T({ pnl: -50 }), T({ pnl: 0 }), T({ pnl: 0 })];
+  try {
+    assert.equal(M.summarize(list).winRate, 50);
+    M.setBreakeven('win');
+    assert.equal(M.summarize(list).winRate, 75);
+    assert.equal(M.groupBy(list, (t) => t.setup)[0].winRate, 75);
+    M.setBreakeven('loss');
+    assert.equal(M.summarize(list).winRate, 25);
+  } finally { M.setBreakeven('exclude'); }
+  assert.equal(M.summarize(list).winRate, 50);
+});
+
+test('dayStreaks counts plan-kept and green trading days', () => {
+  const d = (date, pnl, extra = {}) => T({ date, pnl, ...extra });
+  const trades = [
+    d('2026-11-02', 100), d('2026-11-03', -40), d('2026-11-04', 60, { planStatus: 'broke' }),
+    d('2026-11-05', 50), d('2026-11-06', -600), d('2026-11-09', 30), d('2026-11-09', 20), d('2026-11-09', 10),
+    d('2026-11-10', 80), d('2026-11-11', 90),
+  ];
+  const s = M.dayStreaks(trades, { lossLimit: 500, plans: { '2026-11-09': { maxTrades: 2 } } });
+  // Kept: 02 03 | broke 04 | 05 | limit 06 | max 09 | 10 11
+  assert.deepEqual(s.plan, { current: 2, best: 2 });
+  assert.deepEqual(s.green, { current: 3, best: 3 });
+  assert.deepEqual(s.days.find((x) => x.date === '2026-11-09').reasons, ['max']);
+});
+
+test('monthGoals reports progress, red days and weekdays left', () => {
+  const trades = [T({ date: '2026-12-01', pnl: 1500 }), T({ date: '2026-12-02', pnl: -300 }), T({ date: '2026-12-03', pnl: -100 }), T({ date: '2026-11-30', pnl: 999 })];
+  const g = M.monthGoals(trades, '2026-12', { pnl: 4400, maxRed: 3 }, '2026-12-04');
+  assert.equal(g.net, 1100);
+  assert.equal(g.toGo, 3300);
+  assert.equal(g.progress, 0.25);
+  assert.equal(g.red, 2);
+  assert.equal(g.redLeft, 1);
+  assert.equal(g.weekdaysLeft, 20); // Dec 4 (Fri) to Dec 31, weekdays only
+  assert.equal(M.monthGoals(trades, '2026-11', {}, '2026-12-04').weekdaysLeft, 0);
+});

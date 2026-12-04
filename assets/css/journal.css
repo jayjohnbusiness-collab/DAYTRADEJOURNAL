@@ -141,9 +141,28 @@ svg.icon { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: no
 .nav-pill.instant { transition: none; }
 .no-gl .tabbar a[aria-current="page"] { background: var(--field); box-shadow: inset 0 0 0 1px var(--line); }
 .rail-foot { margin-top: auto; display: flex; flex-direction: column; gap: 12px; padding: 0 8px; }
-.acct { display: flex; flex-direction: column; gap: 2px; }
-.acct span:first-child { font-weight: 500; }
-.acct span:last-child { font-size: 0.8125rem; color: var(--ink-3); }
+.acct { display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; padding: 8px 10px; margin: 0 -10px; border-radius: 12px; }
+.acct:hover { background: var(--field); }
+.acct-l { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.acct-l span:first-child { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acct-l span:last-child { font-size: 0.8125rem; color: var(--ink-3); }
+.acct-chev { width: 16px; height: 16px; color: var(--ink-3); flex: none; }
+.acct-chip { display: inline-flex; align-items: center; gap: 4px; margin-top: 8px; padding: 5px 10px 5px 12px; border-radius: 99px; font-size: 0.8125rem; font-weight: 500; color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.acct-chip .icon { width: 14px; height: 14px; }
+/* Accounts panel */
+.acct-list { display: flex; flex-direction: column; gap: 6px; }
+.acct-row { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 14px; text-align: left; box-shadow: inset 0 0 0 1px var(--line); }
+.acct-row:hover { background: var(--field); }
+.acct-row[aria-pressed="true"] { background: var(--field); box-shadow: inset 0 0 0 1.5px var(--ink-2); }
+.acct-tick { width: 20px; height: 20px; display: grid; place-items: center; border-radius: 99px; box-shadow: inset 0 0 0 1.5px var(--line-strong); color: transparent; }
+.acct-tick .icon { width: 13px; height: 13px; }
+.acct-row[aria-pressed="true"] .acct-tick { background: var(--ink); color: var(--bg); box-shadow: none; }
+.acct-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.acct-txt b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acct-txt small { font-size: 0.8125rem; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acct-bal { font-weight: 500; }
+.acct-note { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 14px; border-radius: 14px; background: var(--field); }
+.acct-note p { font-size: 0.8125rem; color: var(--ink-2); max-width: 52ch; }
 .rail-tools { display: flex; gap: 6px; }
 .tool { width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center; color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line); }
 .tool:hover { color: var(--ink); box-shadow: inset 0 0 0 1px var(--line-strong); }
@@ -262,7 +281,8 @@ select.field { width: auto; appearance: none; padding-right: 30px; background-im
 /* calendar */
 .cal-nav { display: flex; align-items: center; gap: 10px; }
 .cal-nav h2 { font-size: 1.125rem; min-width: 150px; text-align: center; }
-.cal-sum { display: flex; gap: 28px; }
+.cal-sum { display: flex; flex-wrap: wrap; gap: 8px 28px; }
+.cal-sum div[hidden] { display: none; }
 .cal-sum div { display: flex; flex-direction: column; }
 .cal-sum span { font-size: 0.8125rem; color: var(--ink-3); }
 .cal-sum b { font-family: var(--font-num); font-weight: 500; font-size: 1.125rem; }
@@ -385,7 +405,7 @@ details.more > div { display: flex; flex-direction: column; gap: 14px; margin-to
   .wk, .cal .dow.w { display: none; }
   .cell { min-height: 56px; padding: 6px; border-radius: 10px; }
   .cell b { font-size: 0.6875rem; }
-  .cal-sum { gap: 18px; }
+  .cal-sum { gap: 8px 18px; }
   .f-grid.three { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .drow { grid-template-columns: 92px minmax(0, 1fr) 76px; }
@@ -684,6 +704,19 @@ kbd { font-family: var(--font-num); font-size: 0.6875rem; line-height: 1; paddin
 .prop-grid b { font-family: var(--font-num); font-weight: 500; font-size: 1.375rem; letter-spacing: -0.02em; }
 .prop-grid small { font-size: 0.8125rem; color: var(--ink-3); }
 .prop .track { height: 5px; }
+/* Today: monthly goals and streaks (solid, like the plan) */
+.goals .track { height: 5px; }
+.goals .track i.ok { background: var(--gain); }
+.goals-grid b.gain { color: var(--gain); }
+/* Trade grades */
+.grade { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 4px; margin-left: 6px; border-radius: 6px; font-size: 0.6875rem; font-weight: 700; vertical-align: middle; box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--ink-2); }
+.grade.g-a { color: var(--gain); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gain) 50%, transparent); }
+.grade.g-c { color: var(--loss); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--loss) 50%, transparent); }
+.seg.grades button { font-weight: 600; }
+/* Playbook: setups in Insights open their page */
+.drow .lab-btn { text-align: left; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
+.drow .lab-btn:hover { color: var(--ink); text-decoration-color: currentColor; }
+.pb-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .prop .track i.ok { background: var(--gain); }
 .prop-msg { font-size: 0.8125rem; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--loss) 12%, transparent); color: var(--loss); }
 .lf-warn { font-size: 0.8125rem; color: var(--loss); margin-top: -8px; }

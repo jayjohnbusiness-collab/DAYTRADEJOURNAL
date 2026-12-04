@@ -55,6 +55,7 @@
   <symbol id="i-install" viewBox="0 0 24 24"><rect x="6" y="2.5" width="12" height="19" rx="3"/><path d="M12 7v7M9 11l3 3 3-3M10.5 18.5h3"/></symbol>
   <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 20V9M7 14l5-5 5 5M5 4h14"/></symbol>
   <symbol id="i-keys" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h1M10.5 10h1M14.5 10h1M18 10h-.5M7 14h10"/></symbol>
+  <symbol id="i-updown" viewBox="0 0 24 24"><path d="M8 9.5l4-4 4 4M8 14.5l4 4 4-4"/></symbol>
   <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/></symbol>
 </svg>
 
@@ -71,7 +72,7 @@
     </nav>
     <button type="button" class="nav-tip" data-act="shortcuts"><kbd>W</kbd><kbd>S</kbd> move · <kbd>?</kbd> all shortcuts</button>
     <div class="rail-foot">
-      <div class="acct"><span id="acct-name">Main account</span><span class="num" id="acct-bal">$0.00</span></div>
+      <button type="button" class="acct" data-act="accounts" aria-haspopup="dialog"><span class="acct-l"><span id="acct-name">Main account</span><span class="num" id="acct-bal">$0.00</span></span><svg class="icon acct-chev" aria-hidden="true"><use href="#i-updown"/></svg></button>
       <div class="rail-tools">
         <button class="tool" type="button" data-act="theme" aria-label="Switch light or dark theme"><svg class="icon"><use href="#i-theme"/></svg></button>
         <button class="tool" type="button" data-act="settings" aria-label="Settings"><svg class="icon"><use href="#i-gear"/></svg></button>
@@ -90,7 +91,7 @@
       <!-- TODAY -->
       <section class="view" data-view="today" aria-labelledby="t-today">
         <div class="head">
-          <div><h1 id="t-today">Today</h1><p id="today-date"></p></div>
+          <div><h1 id="t-today">Today</h1><p id="today-date"></p><button type="button" class="acct-chip mobile-only" data-act="accounts" aria-haspopup="dialog"><span id="acct-chip-name">Main account</span><svg class="icon" aria-hidden="true"><use href="#i-updown"/></svg></button></div>
           <div class="rail-tools mobile-only">
             <button class="tool" type="button" data-act="theme" aria-label="Switch light or dark theme"><svg class="icon"><use href="#i-theme"/></svg></button>
             <button class="tool" type="button" data-act="settings" aria-label="Settings"><svg class="icon"><use href="#i-gear"/></svg></button>
@@ -129,6 +130,8 @@
           </div>
           <dl class="at-facts" id="at-facts"></dl>
         </section>
+
+        <section class="plan goals" id="goals" aria-label="Monthly goals and streaks"></section>
 
         <div id="prop"></div>
 
@@ -211,6 +214,8 @@
             <div><span>Month</span><b id="cal-net"></b></div>
             <div><span>Green days</span><b id="cal-green"></b></div>
             <div><span>Trades</span><b id="cal-count"></b></div>
+            <div id="cal-goal-w" hidden><span>Profit goal</span><b id="cal-goal"></b></div>
+            <div id="cal-red-w" hidden><span>Red days</span><b id="cal-red"></b></div>
           </div>
         </div>
         <div class="cal" id="cal"></div>
@@ -241,6 +246,7 @@
           <div class="sec"><h2>Outcomes in R</h2><p class="lede" id="ins-r-lede"></p><div class="hist" id="ins-r"></div></div>
           <div class="sec"><h2>Symbols</h2><p class="lede" id="ins-sym-lede"></p><div class="drows" id="ins-syms"></div></div>
           <div class="sec"><h2>Mistakes</h2><p class="lede" id="ins-mis-lede"></p><div class="drows" id="ins-mis"></div></div>
+          <div class="sec"><h2>Grades</h2><p class="lede" id="ins-grade-lede"></p><div class="drows" id="ins-grades"></div></div>
           <div class="sec"><h2>Plan discipline</h2><p class="lede" id="ins-plan-lede"></p><div class="drows" id="ins-plan"></div></div>
         </div>
       </section>

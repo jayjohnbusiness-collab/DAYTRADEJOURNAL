@@ -16,6 +16,18 @@
 
   const round2 = (n) => Math.round(n * 100) / 100;
 
+  /**
+   * How a breakeven trade (P&L of exactly 0) counts toward win rate:
+   * 'exclude' leaves it out (the default), 'win' or 'loss' counts it as one.
+   */
+  let breakevenMode = 'exclude';
+  function setBreakeven(mode) { breakevenMode = ['win', 'loss'].includes(mode) ? mode : 'exclude'; }
+  function rateOf(wins, losses, even) {
+    if (breakevenMode === 'win') return wins + losses + even ? ((wins + even) / (wins + losses + even)) * 100 : 0;
+    if (breakevenMode === 'loss') return wins + losses + even ? (wins / (wins + losses + even)) * 100 : 0;
+    return wins + losses ? (wins / (wins + losses)) * 100 : 0;
+  }
+
   /** Local-time YYYY-MM-DD for a Date (avoids the UTC shift of toISOString). */
   function toDateStr(d) {
     const y = d.getFullYear();
@@ -129,7 +141,7 @@
     const decided = wins.length + losses.length;
     const avgWin = wins.length ? grossWin / wins.length : 0;
     const avgLoss = losses.length ? grossLoss / losses.length : 0;
-    const winRate = decided ? (wins.length / decided) * 100 : 0;
+    const winRate = rateOf(wins.length, losses.length, n - decided);
     const sorted = sortChronological(trades);
     return {
       count: n,
@@ -177,7 +189,7 @@
         wins,
         losses,
         net: round2(list.reduce((a, t) => a + num(t.pnl), 0)),
-        winRate: wins + losses ? (wins / (wins + losses)) * 100 : 0,
+        winRate: rateOf(wins, losses, list.length - wins - losses),
         avgR: withR.length ? withR.reduce((a, t) => a + t.rMultiple, 0) / withR.length : null,
       };
     });
@@ -267,6 +279,65 @@
       mistakeCount: mistakes.length,
       mistakeNet: round2(mistakes.reduce((a, t) => a + t.pnl, 0)),
       riskConsistency: consistency,
+    };
+  }
+
+  /**
+   * Day-by-day streaks over trading days (days with at least one trade).
+   * opts.lossLimit: a day at or below −lossLimit breaks the plan streak.
+   * opts.plans: { date: { maxTrades } }; more trades than the max breaks it.
+   * A day also breaks the plan streak if any trade on it is marked "broke plan".
+   * Returns { plan: { current, best }, green: { current, best }, days }.
+   */
+  function dayStreaks(trades, opts = {}) {
+    const byDay = new Map();
+    for (const t of trades) {
+      if (!byDay.has(t.date)) byDay.set(t.date, []);
+      byDay.get(t.date).push(t);
+    }
+    const limit = num(opts.lossLimit);
+    const plans = opts.plans || {};
+    const days = [...byDay.keys()].sort().map((date) => {
+      const list = byDay.get(date);
+      const net = round2(list.reduce((a, t) => a + num(t.pnl), 0));
+      const max = plans[date] ? num(plans[date].maxTrades) : 0;
+      const reasons = [];
+      if (list.some((t) => t.planStatus === 'broke')) reasons.push('broke');
+      if (limit > 0 && net <= -limit) reasons.push('limit');
+      if (max > 0 && list.length > max) reasons.push('max');
+      return { date, net, count: list.length, kept: !reasons.length, reasons };
+    });
+    const run = (ok) => {
+      let best = 0, cur = 0;
+      for (const d of days) { cur = ok(d) ? cur + 1 : 0; best = Math.max(best, cur); }
+      return { current: cur, best };
+    };
+    return { plan: run((d) => d.kept), green: run((d) => d.net > 0), days };
+  }
+
+  /**
+   * Progress toward a month's goals. month is 'YYYY-MM'; goals { pnl, maxRed }.
+   * today (YYYY-MM-DD) sets how many weekdays are left (including today).
+   */
+  function monthGoals(trades, month, goals = {}, today = '') {
+    const list = trades.filter((t) => String(t.date).startsWith(month));
+    const daily = dailyPnl(list);
+    const nets = Object.values(daily).map((d) => d.net);
+    const net = round2(list.reduce((a, t) => a + num(t.pnl), 0));
+    const target = num(goals.pnl), maxRed = num(goals.maxRed);
+    const red = nets.filter((n) => n < 0).length;
+    const [y, m] = month.split('-').map(Number);
+    const last = new Date(y, m, 0).getDate();
+    let left = 0;
+    const startDay = today.startsWith(month) ? Number(today.slice(8, 10)) : today > month ? last + 1 : 1;
+    for (let d = startDay; d <= last; d++) { const wd = new Date(y, m - 1, d).getDay(); if (wd !== 0 && wd !== 6) left++; }
+    return {
+      net, target, toGo: target > 0 ? round2(Math.max(0, target - net)) : 0,
+      progress: target > 0 ? Math.max(0, Math.min(1, net / target)) : 0,
+      reached: target > 0 && net >= target,
+      days: nets.length, green: nets.filter((n) => n > 0).length, red, maxRed,
+      redLeft: maxRed > 0 ? Math.max(0, maxRed - red) : null, overRed: maxRed > 0 && red > maxRed,
+      weekdaysLeft: left,
     };
   }
 
@@ -387,5 +458,6 @@
     pointDiff, grossPnl, netPnl, computeRisk, computeR, streaks, equityCurve, maxDrawdown,
     summarize, groupBy, byHour, byWeekday, hourLabel, primeWindow, dailyPnl, rDistribution,
     discipline, insights, fmtMoney, WEEKDAYS, RISKY_EMOTIONS,
+    setBreakeven, dayStreaks, monthGoals,
   };
 });
