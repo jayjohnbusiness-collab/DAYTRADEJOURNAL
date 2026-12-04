@@ -123,3 +123,33 @@ test('monthGoals reports progress, red days and weekdays left', () => {
   assert.equal(g.weekdaysLeft, 20); // Dec 4 (Fri) to Dec 31, weekdays only
   assert.equal(M.monthGoals(trades, '2026-11', {}, '2026-12-04').weekdaysLeft, 0);
 });
+
+test('autoGrades scores process, not profit', () => {
+  const base = { ticker: 'ES', units: 1, riskDollars: 100, setup: 'ORB', emotion: 'Calm' };
+  const trades = [
+    T({ id: 'clean-loss', ...base, pnl: -100, rMultiple: -1, time: '09:40' }),
+    T({ id: 'u1', ...base, date: '2026-11-03', pnl: 50 }), T({ id: 'u2', ...base, date: '2026-11-04', pnl: 50 }), T({ id: 'u3', ...base, date: '2026-11-05', pnl: 50 }),
+    T({ id: 'lucky', ...base, units: 3, pnl: 900, planStatus: 'broke', mistakes: ['Chased entry'], emotion: 'FOMO', time: '10:00' }),
+    T({ id: 'no-stop', ...base, date: '2026-11-06', riskDollars: null, pnl: 20 }),
+    T({ id: 'big-loss', ...base, date: '2026-11-07', pnl: -250, rMultiple: -2.5 }),
+    T({ id: 'csv-1', ...base, date: '2026-11-09', riskDollars: null, setup: 'CSV Import', pnl: -40 }),
+  ];
+  const g = M.autoGrades(trades, { setups: ['ORB'], lossLimit: 0 });
+  assert.equal(g.get('clean-loss').grade, 'A');
+  assert.equal(g.get('clean-loss').score, 100);
+  const lucky = g.get('lucky');
+  assert.equal(lucky.grade, 'C'); // broke plan 30 + mistake 15 + size 15 + FOMO 10 = 70 off
+  assert.equal(lucky.score, 30);
+  assert.deepEqual(lucky.reasons.map((r) => r.pts), [30, 15, 15, 10]);
+  assert.equal(g.get('no-stop').grade, 'A'); // 95
+  assert.equal(g.get('big-loss').grade, 'B'); // 70
+  const csv = g.get('csv-1');
+  assert.equal(csv.partial, true);
+  assert.equal(csv.score, 100); // stop, setup and mindset not checked on imports
+  // Taken after the loss limit was already hit
+  const day = [T({ id: 'd1', pnl: -600, time: '09:35', riskDollars: 100, setup: 'ORB' }), T({ id: 'd2', pnl: 300, time: '10:30', riskDollars: 100, setup: 'ORB', planStatus: 'broke' })];
+  const g2 = M.autoGrades(day, { setups: ['ORB'], lossLimit: 500, cutoffs: { a: 90, b: 75 } });
+  assert.equal(g2.get('d2').reasons[0].text, 'Taken after the daily loss limit');
+  assert.equal(g2.get('d2').reasons.length, 1); // the lockout's broke-plan mark isn't counted twice
+  assert.equal(g2.get('d2').grade, 'C'); // 70 is under the custom B cutoff of 75
+});
