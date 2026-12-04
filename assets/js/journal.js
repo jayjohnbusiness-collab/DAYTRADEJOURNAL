@@ -33,11 +33,13 @@
 
   const MOODS = ['Focused', 'Calm', 'Confident', 'FOMO', 'Anxious', 'Revenge'];
   const BAD = ['FOMO', 'Anxious', 'Revenge', 'Greedy'];
+  const GRADES = ['A', 'B', 'C'];
+  const GRADE_HELP = { A: 'Followed the process: right setup, size and exit.', B: 'Mostly to plan, with a small slip.', C: 'Off plan: forced, chased or mismanaged.' };
   const RISK_LABEL = { price: 'Stop price', dollars: '$ risk', points: 'Risk (pts)', rr: 'R multiple' };
 
   // ---------------------------------------------------------------- state
   const S = {
-    trades: [],
+    _all: [], // every trade, in every account
     settings: Store.loadSettings(),
     dayNotes: Store.loadDayNotes(),
     plans: Store.load('plans', {}),
@@ -53,12 +55,97 @@
     sheet: null,
   };
 
+  // ---------------------------------------------------------------- accounts
+  // Each trade carries an `account` id. S.trades is the active account's trades (or all of
+  // them in the "All accounts" view); assigning to it replaces just that account's trades.
+  // The active account's name, balance, loss limit, prop rules and goals are mirrored onto
+  // the top level of S.settings, so the rest of the page (and the classic page) reads them as before.
+  const ACCT_KEYS = ['startingBalance', 'dailyLossLimit', 'prop', 'goals'];
+  const ALL = 'all';
+  const accounts = () => S.settings.accounts;
+  const defaultAcct = () => accounts()[0].id;
+  const acctOf = (t) => t.account || defaultAcct();
+  const allMode = () => S.settings.activeAccount === ALL;
+  const activeAcct = () => accounts().find((a) => a.id === S.settings.activeAccount) || null;
+  const acctById = (id) => accounts().find((a) => a.id === id) || null;
+  const acctName = (id) => (acctById(id) || {}).name || 'Account';
+  const multiAcct = () => accounts().length > 1;
+  /** Where a new trade goes: the active account, or the first one in the All view. */
+  const newTradeAcct = () => (allMode() ? defaultAcct() : S.settings.activeAccount);
+  const acctTrades = (id) => S._all.filter((t) => acctOf(t) === id);
+  const acctBalance = (a) => r2(M.num(a.startingBalance) + acctTrades(a.id).reduce((x, t) => x + t.pnl, 0));
+
+  let view = { src: null, id: null, list: [] };
+  Object.defineProperty(S, 'trades', {
+    get() {
+      if (allMode()) return S._all;
+      const id = S.settings.activeAccount;
+      if (view.src !== S._all || view.id !== id) view = { src: S._all, id, list: acctTrades(id) };
+      return view.list;
+    },
+    set(list) {
+      if (allMode()) { list.forEach((t) => { if (!t.account) t.account = defaultAcct(); }); S._all = list; return; }
+      const id = S.settings.activeAccount;
+      list.forEach((t) => { if (!t.account) t.account = id; });
+      S._all = [...list, ...S._all.filter((t) => acctOf(t) !== id)];
+    },
+  });
+
+  /** Build the account list on first run (from the old single-account settings) and mirror the active one. */
+  function ensureAccounts() {
+    const st = S.settings;
+    if (!Array.isArray(st.accounts) || !st.accounts.length) {
+      st.accounts = [{
+        id: 'main', name: st.accountName || 'Main account', number: st.accountId || '',
+        startingBalance: M.num(st.startingBalance), dailyLossLimit: M.num(st.dailyLossLimit),
+        prop: st.prop || { on: false }, goals: st.goals || { pnl: 0, maxRed: 0 },
+      }];
+    }
+    if (st.activeAccount !== ALL && !acctById(st.activeAccount)) st.activeAccount = st.accounts[0].id;
+    if (st.activeAccount === ALL && st.accounts.length < 2) st.activeAccount = st.accounts[0].id;
+    mirrorAccount();
+    M.setBreakeven(st.breakeven);
+  }
+  function mirrorAccount() {
+    const st = S.settings, a = activeAcct();
+    if (a) {
+      st.accountName = a.name; st.accountId = a.number || '';
+      st.startingBalance = M.num(a.startingBalance); st.dailyLossLimit = M.num(a.dailyLossLimit);
+      st.prop = a.prop || { on: false }; st.goals = a.goals || { pnl: 0, maxRed: 0 };
+    } else {
+      const sum = (k) => accounts().reduce((x, b) => x + M.num(b[k]), 0);
+      st.accountName = 'All accounts'; st.accountId = '';
+      st.startingBalance = sum('startingBalance'); st.dailyLossLimit = sum('dailyLossLimit');
+      st.prop = { on: false };
+      st.goals = { pnl: accounts().reduce((x, b) => x + M.num((b.goals || {}).pnl), 0), maxRed: 0 };
+    }
+  }
+  /** Copy edits made through the mirrored fields back onto the active account. */
+  function syncAccountBack() {
+    const st = S.settings, a = activeAcct();
+    if (!a) return;
+    a.name = st.accountName; a.number = st.accountId || '';
+    ACCT_KEYS.forEach((k) => { a[k] = st[k]; });
+  }
+  /** Give every trade an explicit account so removing or reordering accounts can't move them. */
+  function stampAccounts() { const d = defaultAcct(); S._all.forEach((t) => { if (!t.account) t.account = d; }); }
+
   function persistTrades() {
-    if (Store.saveTrades(S.trades)) return true;
+    if (Store.saveTrades(S._all)) return true;
     toast('Browser storage is full. Remove some screenshots or export a backup.', 'warn');
     return false;
   }
-  const persistSettings = () => Store.saveSettings(S.settings);
+  const persistSettings = () => { syncAccountBack(); return Store.saveSettings(S.settings); };
+
+  function switchAccount(id) {
+    if (id !== ALL && !acctById(id)) return;
+    syncAccountBack();
+    S.settings.activeAccount = id;
+    S.sel = null;
+    mirrorAccount();
+    persistSettings();
+    render();
+  }
 
   // ---------------------------------------------------------------- analytics helpers
   const sorted = (list) => M.sortChronological(list);
@@ -132,7 +219,7 @@
     const picking = S.sel && !showDate;
     return `<button type="button" class="row" data-trade="${esc(t.id)}"${picking ? ` aria-pressed="${S.sel.has(String(t.id))}"` : ''}>${picking ? '<span class="pick" aria-hidden="true"><svg class="icon"><use href="#i-check"/></svg></span>' : ''}
       <span class="t num">${esc(when)}</span>
-      <span class="sym">${esc(t.ticker)}${t.mistakes && t.mistakes.length ? '<span class="flag" title="Has a mistake tag"></span>' : ''}${t.planStatus === 'broke' ? '<span class="flag warn" title="Broke plan"></span>' : ''}${t.screenshot ? '<svg class="icon tiny" aria-label="Has screenshot"><use href="#i-image"/></svg>' : ''}</span>
+      <span class="sym">${esc(t.ticker)}${t.grade ? `<span class="grade g-${t.grade.toLowerCase()}" title="Grade ${t.grade}">${t.grade}</span>` : ''}${t.mistakes && t.mistakes.length ? '<span class="flag" title="Has a mistake tag"></span>' : ''}${t.planStatus === 'broke' ? '<span class="flag warn" title="Broke plan"></span>' : ''}${t.screenshot ? '<svg class="icon tiny" aria-label="Has screenshot"><use href="#i-image"/></svg>' : ''}</span>
       <span class="side">${sideLabel(t.direction)}</span>
       <span class="setup">${esc(t.setup)}${t.history && t.history.length ? ' <span class="edited">edited</span>' : ''}</span>
       <span class="r num">${fR(t.rMultiple)}</span>
@@ -177,10 +264,71 @@
     const second = S.trades.length && S.period ? ['ins-all', 'Show all time'] : ['import', 'Import CSV'];
     return emptyCta(`No trades ${when}.`, [['log', 'Log trade', 'primary'], second]);
   }
-  function divRows(rows, label, empty) {
+  function divRows(rows, label, empty, act) {
     if (!rows.length) return empty || '<p class="muted small">No trades in this period.</p>';
     const max = Math.max(1, ...rows.map((r) => Math.abs(r.net)));
-    return rows.map((r) => `<div class="drow"><span class="lab">${esc(label(r))}<small>${r.count}</small></span><span class="dtrack"><span class="dbar ${r.net < 0 ? 'neg' : 'pos'}" style="--w:${((Math.abs(r.net) / max) * 50).toFixed(1)}%"></span></span><span class="val num ${cls(r.net)}">${short(r.net)}</span></div>`).join('');
+    const lab = (r) => (act
+      ? `<button type="button" class="lab lab-btn" data-act="${act}" data-setup="${esc(r.key)}">${esc(label(r))}<small>${r.count}</small></button>`
+      : `<span class="lab">${esc(label(r))}<small>${r.count}</small></span>`);
+    return rows.map((r) => `<div class="drow">${lab(r)}<span class="dtrack"><span class="dbar ${r.net < 0 ? 'neg' : 'pos'}" style="--w:${((Math.abs(r.net) / max) * 50).toFixed(1)}%"></span></span><span class="val num ${cls(r.net)}">${short(r.net)}</span></div>`).join('');
+  }
+
+  // ---------------------------------------------------------------- playbook: one page per setup
+  const pb = { name: '', shot: null };
+  const playbookOf = (name) => (S.settings.playbook || {})[name] || { rules: '', shot: null };
+  function showPlaybook(name) {
+    if (!name) return;
+    const page = playbookOf(name);
+    pb.name = name; pb.shot = page.shot || null;
+    const list = S.trades.filter((t) => t.setup === name);
+    const s = summary(list);
+    const grades = M.groupBy(list.filter((t) => t.grade), (t) => t.grade, GRADES).filter((r) => r.count);
+    const recent = [...list].sort((a, b) => ts(b) - ts(a)).slice(0, 5);
+    openSheet('playbook', name, `
+      <div class="kpis pb-kpis">${[
+        ['Net P&L', `<span class="${cls(s.net)}">${short(s.net)}</span>`, plural(s.count, 'trade')],
+        ['Win rate', `${s.winRate.toFixed(0)}%`, `${s.wins} won · ${s.losses} lost`],
+        ['Profit factor', s.count ? pf(s.profitFactor) : '—', `avg ${fR(s.avgR)}`],
+      ].map(([l, v, e]) => `<div class="stat"><span>${l}</span><b>${v}</b><em>${e}</em></div>`).join('')}</div>
+      ${grades.length ? `<div><p class="lbl-s">By grade</p><div class="drows">${divRows(grades, (r) => `Grade ${r.key}`)}</div></div>` : ''}
+      <form id="pb-form" class="stack" novalidate>
+        <div class="f"><label for="pb-rules">Rules for this setup</label><textarea id="pb-rules" class="field" rows="6" placeholder="When it's valid, where you enter, where the stop goes, how you take profit, when you skip it.">${esc(page.rules || '')}</textarea></div>
+        <div class="f"><span class="lbl">Example chart</span>
+          <div class="shot-row">
+            <label class="drop" id="pb-drop" for="pb-shot"><svg class="icon"><use href="#i-image"/></svg><span id="pb-shot-name">Drop, paste or choose an image</span></label>
+            <input type="file" id="pb-shot" accept="image/*" hidden>
+            <div class="shot-thumb" id="pb-thumb" ${pb.shot ? '' : 'hidden'}><img id="pb-thumb-img" src="${pb.shot ? esc(pb.shot) : ''}" alt="Example chart for ${esc(name)}"><button type="button" data-act="pb-remove-shot" aria-label="Remove example chart"><svg class="icon"><use href="#i-close"/></svg></button></div>
+          </div>
+        </div>
+      </form>
+      ${recent.length ? `<div><p class="lbl-s">Recent ${esc(name)} trades</p><div class="rows">${recent.map((t) => tradeRow(t, true)).join('')}</div></div>` : `<p class="muted small">No ${esc(name)} trades${multiAcct() && !allMode() ? ' in this account' : ''} yet.</p>`}`,
+      `<button class="btn" type="button" data-act="close">Cancel</button><button class="btn primary" type="button" data-act="save-playbook">Save page</button>`);
+    $('#pb-shot').addEventListener('change', (e) => attachPlaybookImage(e.target.files[0]));
+    const drop = $('#pb-drop');
+    ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); }));
+    ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
+    drop.addEventListener('drop', (e) => { const f = e.dataTransfer.files[0]; if (f) attachPlaybookImage(f); });
+  }
+  async function attachPlaybookImage(file) {
+    try {
+      pb.shot = await compressImage(file);
+      $('#pb-thumb-img').src = pb.shot; $('#pb-thumb').hidden = false;
+      $('#pb-shot-name').textContent = file.name || 'Pasted image';
+    } catch (e) { toast(e.message, 'warn'); }
+  }
+  function savePlaybook() {
+    const book = { ...(S.settings.playbook || {}) };
+    const prev = book[pb.name];
+    const rules = $('#pb-rules').value.trim();
+    if (rules || pb.shot) book[pb.name] = { rules, shot: pb.shot }; else delete book[pb.name];
+    S.settings.playbook = book;
+    if (!persistSettings()) {
+      if (prev) book[pb.name] = prev; else delete book[pb.name];
+      toast('Could not save. Browser storage is full; try a smaller image.', 'warn');
+      return;
+    }
+    if (!S.settings.strategies.includes(pb.name) && pb.name !== 'Unspecified') { S.settings.strategies = [...S.settings.strategies, pb.name]; persistSettings(); }
+    closeSheet(); render(); toast(`Saved the ${pb.name} playbook page`);
   }
 
   // ---------------------------------------------------------------- today
@@ -269,6 +417,7 @@
 
     equitySVG(since(S.range));
     renderAllTime();
+    renderGoals();
 
     const m = summary(since(30));
     const prior = S.trades.filter((t) => { const d = pdate(t.date); const a = new Date(); a.setHours(0, 0, 0, 0); const b = new Date(a); a.setDate(a.getDate() - 59); b.setDate(b.getDate() - 29); return d >= a && d < b; });
@@ -310,6 +459,65 @@
       if (q && !`${t.ticker} ${t.setup} ${t.notes || ''} ${t.emotion} ${(t.mistakes || []).join(' ')}`.toLowerCase().includes(q)) return false;
       return true;
     });
+  }
+
+  /** Plan-kept and green-day streaks for the current account. */
+  const streaksNow = () => M.dayStreaks(S.trades, { lossLimit: S.settings.dailyLossLimit, plans: S.plans });
+
+  /** Today: this month's goals and the discipline streaks. */
+  function renderGoals() {
+    const el = $('#goals');
+    const now = new Date();
+    const month = todayStr().slice(0, 7);
+    const goals = S.settings.goals || {};
+    const g = M.monthGoals(S.trades, month, goals, todayStr());
+    const st = streaksNow();
+    const monthName = now.toLocaleDateString('en-US', { month: 'long' });
+    const edit = allMode() ? '' : `<button class="btn quiet" type="button" data-act="goals">${g.target || g.maxRed ? 'Edit goals' : 'Set goals'}</button>`;
+    const days = (n) => plural(n, 'day');
+    const profit = g.target > 0
+      ? `<div><span class="k">Profit goal</span><b class="${cls(g.net)}">${money(g.net)}</b>
+          <div class="track" role="progressbar" aria-label="${esc(monthName)} profit goal" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${(g.progress * 100).toFixed(0)}"><i class="${g.reached ? 'ok' : ''}" style="width:${(g.progress * 100).toFixed(1)}%"></i></div>
+          <small>${g.reached ? `Goal of ${money(g.target, false)} reached` : `${money(g.toGo, false)} to go of ${money(g.target, false)} · ${plural(g.weekdaysLeft, 'weekday')} left`}</small></div>`
+      : `<div><span class="k">${esc(monthName)} P&amp;L</span><b class="${cls(g.net)}">${money(g.net)}</b><small>${allMode() ? 'Set goals per account' : 'No profit goal set'}</small></div>`;
+    const red = g.maxRed > 0
+      ? `<div><span class="k">Red days</span><b class="${g.overRed ? 'loss' : ''}">${g.red} / ${g.maxRed}</b>
+          <div class="pips" aria-hidden="true">${Array.from({ length: Math.max(g.maxRed, g.red) }, (_, i) => `<i class="${i < g.red ? (i < g.maxRed ? 'on' : 'over') : ''}"></i>`).join('')}</div>
+          <small>${g.overRed ? `${days(g.red - g.maxRed)} over your limit` : g.redLeft === 0 ? 'No more red days this month' : `${days(g.redLeft)} of room left`}</small></div>`
+      : `<div><span class="k">Red days</span><b>${g.red}</b><small>${g.green} green · ${g.days ? `${plural(g.days, 'trading day')}` : 'no trades yet'}</small></div>`;
+    const last = st.days[st.days.length - 1];
+    const why = { broke: 'a broke-plan trade', limit: 'the loss limit was hit', max: 'too many trades' };
+    const planNote = !st.days.length ? 'Starts with your first trading day'
+      : st.plan.current ? `Best ${days(st.plan.best)}`
+        : `Reset on ${fmtDay(last.date, { month: 'short', day: 'numeric' })}: ${last.reasons.map((r) => why[r]).join(', ')}`;
+    el.innerHTML = `
+      <div class="plan-h"><div><h2>${esc(monthName)} goals</h2><p class="muted">Monthly targets and the streaks that get you there.</p></div>${edit}</div>
+      <div class="prop-grid goals-grid">
+        ${profit}
+        ${red}
+        <div><span class="k">Plan streak</span><b>${days(st.plan.current)}</b><small title="Trading days in a row with no broke-plan trades, under your loss limit and max trades">${esc(planNote)}</small></div>
+        <div><span class="k">Green streak</span><b class="${st.green.current ? 'gain' : ''}">${days(st.green.current)}</b><small>Best ${days(st.green.best)}</small></div>
+      </div>`;
+  }
+  function showGoals() {
+    if (allMode()) return;
+    const g = S.settings.goals || {};
+    openSheet('goals', `Goals for ${S.settings.accountName}`, `
+      <form id="goals-form" class="stack" novalidate>
+        <div class="f-grid">
+          <div class="f"><label for="gl-pnl">Profit goal per month ($)</label><input id="gl-pnl" class="field num" inputmode="decimal" placeholder="Off" value="${esc(M.num(g.pnl) || '')}" autofocus></div>
+          <div class="f"><label for="gl-red">Most red days per month</label><input id="gl-red" class="field num" inputmode="numeric" placeholder="Off" value="${esc(M.num(g.maxRed) || '')}"></div>
+        </div>
+        <p class="muted small">A red day is a trading day that closes below $0. Leave a field empty to turn that goal off. Goals apply every month until you change them.</p>
+        <button type="submit" hidden></button>
+      </form>`,
+      `<button class="btn" type="button" data-act="close">Cancel</button><button class="btn primary" type="button" data-act="save-goals">Save goals</button>`);
+    $('#goals-form').addEventListener('submit', (e) => { e.preventDefault(); saveGoals(); });
+  }
+  function saveGoals() {
+    const v = (id) => { const n = num($(id).value); return Number.isFinite(n) && n > 0 ? n : 0; };
+    S.settings.goals = { pnl: v('#gl-pnl'), maxRed: Math.round(v('#gl-red')) };
+    persistSettings(); closeSheet(); render(); toast('Goals saved');
   }
 
   /** Today: the running total across every trade in the journal. */
@@ -435,6 +643,13 @@
     $('#cal-net').textContent = money(net); $('#cal-net').className = `num ${cls(net)}`;
     $('#cal-green').textContent = `${md.filter(([, v]) => v.net > 0).length} / ${md.length}`;
     $('#cal-count').textContent = md.reduce((a, [, v]) => a + v.count, 0);
+    const goal = M.monthGoals(S.trades, prefix, S.settings.goals || {}, todayStr());
+    $('#cal-goal-w').hidden = !(goal.target > 0);
+    $('#cal-goal').textContent = goal.target > 0 ? `${Math.round(goal.progress * 100)}% of ${short(goal.target).replace('+', '')}` : '';
+    $('#cal-goal').className = goal.reached ? 'num gain' : 'num';
+    $('#cal-red-w').hidden = !(goal.maxRed > 0);
+    $('#cal-red').textContent = `${goal.red} / ${goal.maxRed}`;
+    $('#cal-red').className = goal.overRed ? 'num loss' : 'num';
     const max = Math.max(1, ...md.map(([, v]) => Math.abs(v.net)));
     const first = new Date(y, mo, 1).getDay(), days = new Date(y, mo + 1, 0).getDate(), weeks = Math.ceil((first + days) / 7);
     const today = todayStr();
@@ -486,8 +701,17 @@
     $('#ins-takeaways').innerHTML = list.length ? takeaways(list).map((t) => `<li>${esc(t)}</li>`).join('') : `<li class="cta-li">${noTradesCta()}</li>`;
 
     const setups = M.groupBy(list, (t) => t.setup);
-    $('#ins-setups').innerHTML = divRows(setups, (r) => r.key);
-    $('#ins-setup-lede').innerHTML = setups.length ? `<b>${esc(setups[0].key)}</b> carries your P&amp;L.${setups.length > 1 && setups[setups.length - 1].net < 0 ? ` <b>${esc(setups[setups.length - 1].key)}</b> gives it back.` : ''}` : '';
+    $('#ins-setups').innerHTML = divRows(setups, (r) => r.key, null, 'playbook');
+    $('#ins-setup-lede').innerHTML = setups.length ? `<b>${esc(setups[0].key)}</b> carries your P&amp;L.${setups.length > 1 && setups[setups.length - 1].net < 0 ? ` <b>${esc(setups[setups.length - 1].key)}</b> gives it back.` : ''} Pick a setup to open its playbook page.` : '';
+
+    const graded = list.filter((t) => t.grade);
+    const grades = M.groupBy(graded, (t) => t.grade, GRADES).filter((r) => r.count);
+    $('#ins-grades').innerHTML = divRows(grades, (r) => `Grade ${r.key}`,
+      list.length ? emptyCta('Grade trades A, B or C when you log them to see whether good process pays.', [['log', 'Log trade']]) : null);
+    const ga = grades.find((r) => r.key === 'A'), gc = grades.find((r) => r.key === 'C');
+    $('#ins-grade-lede').innerHTML = grades.length
+      ? `${ga ? `A trades: <b class="num ${cls(ga.net)}">${short(ga.net)}</b> at ${ga.winRate.toFixed(0)}% wins.` : ''}${gc ? ` C trades: <b class="num ${cls(gc.net)}">${short(gc.net)}</b>.` : ''} ${plural(graded.length, 'trade')} of ${list.length} graded.`
+      : '';
 
     const hours = M.groupBy(list, hourOf).sort((a, b) => a.key - b.key);
     $('#ins-hours').innerHTML = divRows(hours, (r) => `${hourLabel(r.key)}–${hourLabel(r.key + 1)}`);
@@ -612,6 +836,8 @@
   function render() {
     $('#acct-name').textContent = S.settings.accountName || 'Main account';
     $('#acct-bal').textContent = money(M.num(S.settings.startingBalance) + S.trades.reduce((a, t) => a + t.pnl, 0), false);
+    $('#acct-chip-name').textContent = S.settings.accountName || 'Main account';
+    $$('[data-act="accounts"]').forEach((b) => b.setAttribute('aria-label', `Account: ${S.settings.accountName}. Switch or add accounts`));
     renderSampleNote();
     if (S.view === 'today') renderToday();
     else if (S.view === 'journal') renderJournal();
@@ -672,13 +898,13 @@
     const body = $('#sheet-body');
     const fields = $$('input, textarea, select', body).map((el) => (el.type === 'checkbox' ? el.checked : el.type === 'file' ? '' : el.value));
     const toggles = $$('[aria-pressed]', body).map((el) => el.getAttribute('aria-pressed'));
-    return JSON.stringify([fields, toggles, S.sheet === 'log' ? form.shot : null]);
+    return JSON.stringify([fields, toggles, S.sheet === 'log' ? form.shot : S.sheet === 'playbook' ? pb.shot : null]);
   }
   /** Close from outside the panel (backdrop click or Esc). Asks first if there are unsaved edits. */
   function requestCloseSheet() {
     if (!$('#sheet').classList.contains('open')) return;
     if ($('#cf-ok')) { closeSheet(); return; }   // already asking: a second outside click closes
-    const dirty = sheetSnapshot !== null && sheetState() !== sheetSnapshot && ['log', 'plan', 'settings', 'day', 'import'].includes(S.sheet);
+    const dirty = sheetSnapshot !== null && sheetState() !== sheetSnapshot && ['log', 'plan', 'settings', 'day', 'import', 'goals', 'playbook', 'accounts'].includes(S.sheet);
     if (!dirty) { closeSheet(); return; }
     confirmInSheet('Discard your changes?', 'Discard', closeSheet);
   }
@@ -742,7 +968,7 @@
       { done: !hasSamples, title: 'Clear the sample trades', sub: 'They show how the journal works. Remove them when you are ready.', btns: [['remove-samples', 'Remove samples', '', '']] },
     ];
   }
-  const realTrades = () => S.trades.filter((t) => !String(t.id).startsWith('demo-'));
+  const realTrades = () => S._all.filter((t) => !String(t.id).startsWith('demo-'));
 
   /**
    * Everything lives in this browser, so remind people to export a backup:
@@ -810,7 +1036,7 @@
     openSheet('trade', `${t.ticker} · ${sideLabel(t.direction)}`, `
       <div><p class="muted">${esc(fmtDay(t.date, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }))} at ${esc(t.time)}</p>
       <div class="big-pl ${cls(t.pnl)}">${money(t.pnl)}</div><p class="num muted">${fR(t.rMultiple)}${t.riskDollars ? ` · risked ${money(t.riskDollars, false)}` : ''}</p></div>
-      <div class="chips"><span class="chip static">${esc(t.setup)}</span><span class="chip static">${esc(t.emotion)}</span>${t.planStatus ? `<span class="chip static${t.planStatus === 'broke' ? ' bad' : ''}">${t.planStatus === 'broke' ? 'Broke plan' : 'Followed plan'}</span>` : ''}${(t.mistakes || []).map((m) => `<span class="chip static bad">${esc(m)}</span>`).join('')}</div>
+      <div class="chips">${multiAcct() ? `<span class="chip static">${esc(acctName(acctOf(t)))}</span>` : ''}${t.grade ? `<span class="chip static">Grade ${esc(t.grade)}</span>` : ''}<button type="button" class="chip" data-act="playbook" data-setup="${esc(t.setup)}" aria-label="${esc(t.setup)}: open playbook page">${esc(t.setup)}</button><span class="chip static">${esc(t.emotion)}</span>${t.planStatus ? `<span class="chip static${t.planStatus === 'broke' ? ' bad' : ''}">${t.planStatus === 'broke' ? 'Broke plan' : 'Followed plan'}</span>` : ''}${(t.mistakes || []).map((m) => `<span class="chip static bad">${esc(m)}</span>`).join('')}</div>
       <div class="dl">
         <div><span>Entry</span><b>${M.num(t.entry).toFixed(2)}</b></div><div><span>Exit</span><b>${M.num(t.exit).toFixed(2)}</b></div><div><span>Stop</span><b>${stop}</b></div>
         <div><span>Size</span><b>${esc(t.units)}${t.multiplier > 1 ? ` × ${esc(t.multiplier)}` : ''}</b></div><div><span>Points</span><b>${pts >= 0 ? '+' : ''}${r2(pts)}</b></div><div><span>Fees</span><b>${money(M.num(t.fees), false)}</b></div>
@@ -841,6 +1067,7 @@
     form.planTouched = editing ? !!trade.planStatus : !!opts.forceBroke;
     form.forceBroke = !!opts.forceBroke;
     form.editingId = editing ? trade.id : null;
+    form.grade = editing ? trade.grade || null : null;
     form.touched = new Set();
     const now = new Date();
     const v = (x) => (x === null || x === undefined || Number.isNaN(x) ? '' : esc(x));
@@ -869,6 +1096,12 @@
         <div class="f"><span class="lbl" id="lf-plan-l">Plan</span>
           <div class="seg full" role="group" aria-labelledby="lf-plan-l"><button type="button" data-plan="followed" aria-pressed="false">Followed plan</button><button type="button" data-plan="broke" aria-pressed="false">Broke plan</button></div>
           <small class="hint" id="lf-plan-hint"></small></div>
+        <div class="f-grid">
+          <div class="f"><span class="lbl" id="lf-grade-l">Grade</span>
+            <div class="seg full grades" role="group" aria-labelledby="lf-grade-l" aria-describedby="lf-grade-hint">${GRADES.map((g) => `<button type="button" data-grade="${g}" aria-pressed="${form.grade === g}" aria-label="Grade ${g}: ${GRADE_HELP[g]}">${g}</button>`).join('')}</div>
+            <small class="hint" id="lf-grade-hint">${form.grade ? GRADE_HELP[form.grade] : 'How well you ran the trade, win or lose. Optional.'}</small></div>
+          ${multiAcct() ? `<div class="f"><label for="lf-acct">Account</label><select id="lf-acct" class="field">${accounts().map((a) => `<option value="${esc(a.id)}"${a.id === (trade && !opts.duplicate ? acctOf(trade) : trade ? acctOf(trade) : newTradeAcct()) ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></div>` : ''}
+        </div>
         <details class="more" id="lf-more" ${editing ? 'open' : ''}><summary><svg class="icon"><use href="#i-chev"/></svg>More details</summary>
           <div>
             <div class="f"><span class="lbl" id="lf-type-l">Type</span>
@@ -1000,7 +1233,7 @@
 
   const TRACKED = [['ticker', 'Symbol'], ['direction', 'Side'], ['date', 'Date'], ['time', 'Time'], ['entry', 'Entry'], ['exit', 'Exit'], ['units', 'Size'],
     ['multiplier', '$/point'], ['fees', 'Fees'], ['riskValue', 'Stop/risk'], ['holdMinutes', 'Hold'], ['setup', 'Setup'], ['emotion', 'Mindset'],
-    ['mistakes', 'Mistakes'], ['planStatus', 'Plan'], ['notes', 'Notes'], ['screenshot', 'Screenshot'], ['pnl', 'P&L']];
+    ['mistakes', 'Mistakes'], ['planStatus', 'Plan'], ['grade', 'Grade'], ['account', 'Account'], ['notes', 'Notes'], ['screenshot', 'Screenshot'], ['pnl', 'P&L']];
   function diffTrade(a, b) {
     const out = [];
     for (const [k, label] of TRACKED) {
@@ -1014,6 +1247,8 @@
   function describeChange(c) {
     if (c.field === 'notes') return 'Notes edited';
     if (c.field === 'pnl') return `P&L ${money(+c.from || 0)} → ${money(+c.to || 0)}`;
+    if (c.field === 'account') return `Moved from ${acctName(c.from)} to ${acctName(c.to)}`;
+    if (c.field === 'grade') return `Grade ${c.from || 'unset'} → ${c.to || 'unset'}`;
     if (c.field === 'planStatus') return `Plan ${c.from || 'unset'} → ${c.to || 'unset'}`;
     return `${c.label} ${c.from === '' ? '—' : c.from} → ${c.to === '' ? '—' : c.to}`;
   }
@@ -1212,6 +1447,8 @@
       holdMinutes: Number.isFinite(hold) && hold >= 0 ? hold : null,
       setup, emotion: form.mood, mistakes: [...form.mistakes], notes: $('#lf-notes').value.trim(), screenshot: form.shot,
       planStatus: form.plan || null,
+      grade: form.grade || null,
+      account: $('#lf-acct') ? $('#lf-acct').value : existing ? acctOf(existing) : newTradeAcct(),
     };
     const stamp = new Date().toISOString();
     if (existing) {
@@ -1270,10 +1507,21 @@
     const pill = (name, attr) => `<span class="chip static removable">${esc(name)}<button type="button" ${attr}="${esc(name)}" aria-label="Remove ${esc(name)}"><svg class="icon"><use href="#i-close"/></svg></button></span>`;
     openSheet('settings', 'Settings', `
       <form id="settings-form" class="stack" novalidate>
-        <div class="f-grid">
+        <div class="f"><span class="lbl">Account</span>
+          <div class="acct-note"><p>${allMode() ? `You're viewing <b>all ${accounts().length} accounts</b> together. Pick one account to change its name, balance, loss limit, goals and prop rules.` : multiAcct() ? `These settings are for <b>${esc(s.accountName)}</b>, one of your ${accounts().length} accounts.` : 'Trade more than one account? Add another to keep evaluations, funded and paper accounts apart.'}</p>
+          <button class="btn" type="button" data-act="accounts">${multiAcct() ? 'Switch or add accounts' : 'Add an account'}</button></div></div>
+        ${allMode() ? '' : `<div class="f-grid">
           <div class="f"><label for="st-name">Account name</label><input id="st-name" class="field" maxlength="40" value="${esc(s.accountName)}"></div>
           <div class="f"><label for="st-bal">Starting balance</label><input id="st-bal" class="field num" inputmode="decimal" value="${esc(s.startingBalance)}"></div>
           <div class="f"><label for="st-limit">Daily loss limit</label><input id="st-limit" class="field num" inputmode="decimal" value="${esc(s.dailyLossLimit)}"></div>
+        </div>
+        <div class="f" id="st-goals"><span class="lbl">Monthly goals</span>
+          <div class="f-grid">
+            <div class="f"><label for="st-goal">Profit goal per month ($)</label><input id="st-goal" class="field num" inputmode="decimal" placeholder="Off" value="${esc(M.num((s.goals || {}).pnl) || '')}"></div>
+            <div class="f"><label for="st-red">Most red days per month</label><input id="st-red" class="field num" inputmode="numeric" placeholder="Off" value="${esc(M.num((s.goals || {}).maxRed) || '')}"></div>
+          </div>
+          <small class="hint">Shown on Today and the Calendar. A red day is a trading day that closes below $0.</small></div>`}
+        <div class="f-grid">
           <div class="f"><label for="st-fees">Default fees per trade</label><input id="st-fees" class="field num" inputmode="decimal" value="${esc(s.defaultFees)}"></div>
           <div class="f"><label for="st-mult">Default futures $/point</label><input id="st-mult" class="field num" inputmode="decimal" value="${esc(s.defaultMultiplier)}"></div>
         </div>
@@ -1293,7 +1541,7 @@
           <div class="add-row"><input id="st-new-rule" class="field" placeholder="Add a rule" maxlength="80" aria-label="New trading rule"><button class="btn" type="button" data-act="add-rule">Add</button></div></div>
         <div class="f"><span class="lbl">Mistake tags</span><div class="chips" id="st-mistakes">${s.mistakeTags.map((x) => pill(x, 'data-rm-mistake')).join('')}</div>
           <div class="add-row"><input id="st-new-mistake" class="field" placeholder="Add a mistake tag" maxlength="30" aria-label="New mistake tag"><button class="btn" type="button" data-act="add-mistake">Add</button></div></div>
-        <div class="f" id="st-prop"><span class="lbl">Prop account rules</span>
+        ${allMode() ? '' : `<div class="f" id="st-prop"><span class="lbl">Prop account rules</span>
           <label class="check"><input type="checkbox" id="pr-on" ${(s.prop || {}).on ? 'checked' : ''}> <span>Track an evaluation or funded account on Today. Starting balance above is the account size.</span></label>
           <div class="f-grid" id="pr-fields">
             <div class="f"><label for="pr-target">Profit target ($)</label><input id="pr-target" class="field num" inputmode="decimal" value="${esc((s.prop || {}).target ?? '')}"></div>
@@ -1305,11 +1553,14 @@
             <div class="f"><label for="pr-start">Evaluation started</label><input id="pr-start" class="field num" type="date" value="${esc((s.prop || {}).startDate || '')}"></div>
           </div>
           <p class="muted small">Enter your firm's current rules. Drawdown is tracked on closed trades only, so open-trade swings your firm may count aren't included.</p>
-        </div>
+        </div>`}
         <div class="f"><span class="lbl">Default risk per trade</span>
           <div class="f-grid"><div class="f"><label for="st-risk">Dollars</label><input id="st-risk" class="field num" inputmode="decimal" value="${esc(s.riskPerTrade ?? 250)}"></div>
           <div class="f"><label for="st-riskpct">Percent of balance</label><input id="st-riskpct" class="field num" inputmode="decimal" value="${esc(s.riskPct ?? 0.5)}"></div></div>
         </div>
+        <div class="f"><label for="st-be">Breakeven trades in win rate</label>
+          <select id="st-be" class="field">${[['exclude', 'Leave them out (wins ÷ wins and losses)'], ['win', 'Count them as wins'], ['loss', 'Count them as losses']].map(([k, l]) => `<option value="${k}"${(s.breakeven || 'exclude') === k ? ' selected' : ''}>${l}</option>`).join('')}</select>
+          <small class="hint">A breakeven trade closes at exactly $0 after fees.${(() => { const n = S.trades.filter((t) => t.pnl === 0).length; return n ? ` You have ${plural(n, 'one')} here.` : ''; })()}</small></div>
         <div class="f st-keys" id="st-keys"><span class="lbl">Keyboard shortcuts</span>
           <label class="check"><input type="checkbox" id="st-shortcuts" ${S.settings.shortcuts !== false ? 'checked' : ''}> <span>Single-key shortcuts (W A S D, numbers, N, T…). Arrow keys, Esc and ? always work.</span></label>
           ${shortcutLegend()}
@@ -1334,7 +1585,7 @@
       `<button class="btn" type="button" data-act="close">Cancel</button><button class="btn primary" type="button" data-act="save-settings">Save settings</button>`);
     let bytes = 0;
     try { Object.keys(localStorage).filter((k) => k.startsWith('zenith')).forEach((k) => { bytes += (localStorage.getItem(k) || '').length * 2; }); } catch (e) { /* storage blocked */ }
-    $('#st-usage').textContent = `${plural(S.trades.length, 'trade')} stored · about ${(bytes / 1048576).toFixed(2)} MB used of the ~5 MB browsers allow.`;
+    $('#st-usage').textContent = `${plural(S._all.length, 'trade')} stored · about ${(bytes / 1048576).toFixed(2)} MB used of the ~5 MB browsers allow.`;
     $('#backup-input').addEventListener('change', (e) => { restoreBackup(e.target.files[0]); e.target.value = ''; });
     [['#st-new-setup', 'strategies'], ['#st-new-mistake', 'mistakeTags'], ['#st-new-rule', 'rules']].forEach(([sel, key]) => $(sel).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addTag(key, sel); } }));
   }
@@ -1347,19 +1598,24 @@
   }
   function saveSettings() {
     const s = S.settings;
-    s.accountName = $('#st-name').value.trim() || 'Main account';
-    s.startingBalance = Math.max(0, num($('#st-bal').value) || 0);
-    s.dailyLossLimit = Math.max(0, num($('#st-limit').value) || 0);
+    const optNum = (id) => { const v = num($(id).value); return Number.isFinite(v) && v > 0 ? v : null; };
+    if (!allMode()) {
+      s.accountName = $('#st-name').value.trim() || 'Main account';
+      s.startingBalance = Math.max(0, num($('#st-bal').value) || 0);
+      s.dailyLossLimit = Math.max(0, num($('#st-limit').value) || 0);
+      s.goals = { pnl: optNum('#st-goal') || 0, maxRed: Math.round(optNum('#st-red') || 0) };
+      s.prop = {
+        on: $('#pr-on').checked,
+        target: optNum('#pr-target') || 0, maxDD: optNum('#pr-dd') || 0, ddMode: $('#pr-mode').value,
+        lockAt: optNum('#pr-lock'), consistency: optNum('#pr-cons') || 0, minDays: optNum('#pr-days') || 0, startDate: $('#pr-start').value,
+      };
+    }
+    s.breakeven = $('#st-be').value;
+    M.setBreakeven(s.breakeven);
     s.defaultFees = Math.max(0, num($('#st-fees').value) || 0);
     s.defaultMultiplier = Math.max(0, num($('#st-mult').value) || 1);
     s.opaque = $('#st-opaque').checked;
     s.shortcuts = $('#st-shortcuts').checked;
-    const optNum = (id) => { const v = num($(id).value); return Number.isFinite(v) && v > 0 ? v : null; };
-    s.prop = {
-      on: $('#pr-on').checked,
-      target: optNum('#pr-target') || 0, maxDD: optNum('#pr-dd') || 0, ddMode: $('#pr-mode').value,
-      lockAt: optNum('#pr-lock'), consistency: optNum('#pr-cons') || 0, minDays: optNum('#pr-days') || 0, startDate: $('#pr-start').value,
-    };
     s.riskPerTrade = optNum('#st-risk') || 250;
     s.riskPct = optNum('#st-riskpct') || 0.5;
     s.onboard = { ...(s.onboard || {}), rules: true };
@@ -1373,14 +1629,75 @@
     reader.onload = () => {
       let data;
       try { data = Store.parseBackup(reader.result); } catch (e) { toast(`Restore failed: ${e.message}`, 'warn'); return; }
-      confirmInSheet(`Replace ${plural(S.trades.length, 'trade')} with ${plural(data.trades.length, 'trade')} from the backup?`, 'Restore', () => {
-        S.trades = data.trades; S.settings = { ...Store.DEFAULT_SETTINGS, ...data.settings }; S.dayNotes = data.dayNotes;
+      confirmInSheet(`Replace ${plural(S._all.length, 'trade')} with ${plural(data.trades.length, 'trade')} from the backup?`, 'Restore', () => {
+        S.settings = { ...Store.DEFAULT_SETTINGS, ...data.settings, accounts: data.settings.accounts || null }; ensureAccounts();
+        S._all = data.trades; stampAccounts(); S.dayNotes = data.dayNotes;
         S.plans = data.plans; S.reviews = data.reviews; S.prefs = data.prefs;
         persistTrades(); persistSettings(); Store.saveDayNotes(S.dayNotes); savePlans(); saveReviews(); savePrefs();
         closeSheet(); render(); toast(`Backup restored · ${plural(data.trades.length, 'trade')}`);
       });
     };
     reader.readAsText(file);
+  }
+
+  // ---------------------------------------------------------------- accounts sheet
+  function showAccounts() {
+    const row = (id, name, note, bal) => `<button type="button" class="acct-row" data-act="switch-acct" data-id="${esc(id)}" aria-pressed="${S.settings.activeAccount === id}">
+      <span class="acct-tick" aria-hidden="true"><svg class="icon"><use href="#i-check"/></svg></span>
+      <span class="acct-txt"><b>${esc(name)}</b><small>${esc(note)}</small></span><span class="num acct-bal">${money(bal, false)}</span></button>`;
+    const total = accounts().reduce((x, a) => x + acctBalance(a), 0);
+    const rows = [
+      ...(multiAcct() ? [row(ALL, 'All accounts', `${plural(S._all.length, 'trade')} · combined`, total)] : []),
+      ...accounts().map((a) => row(a.id, a.name, [plural(acctTrades(a.id).length, 'trade'), a.prop && a.prop.on ? 'Prop rules on' : '', a.number].filter(Boolean).join(' · '), acctBalance(a))),
+    ].join('');
+    const cur = activeAcct();
+    openSheet('accounts', 'Accounts', `
+      <div class="acct-list" role="group" aria-label="Choose an account">${rows}</div>
+      <p class="muted small">Today, Journal, Calendar and Insights show the account you pick. Each account keeps its own balance, loss limit, prop rules and monthly goals; change them in Settings.</p>
+      <div class="rule"></div>
+      <form class="stack" id="acct-form" novalidate>
+        <span class="lbl">Add an account</span>
+        <div class="f-grid">
+          <div class="f"><label for="ac-name">Name</label><input id="ac-name" class="field" maxlength="40" placeholder="e.g. Apex 50K eval"></div>
+          <div class="f"><label for="ac-bal">Starting balance</label><input id="ac-bal" class="field num" inputmode="decimal" placeholder="50000"></div>
+        </div>
+        <p class="err" id="ac-err" role="alert" hidden></p>
+        <div><button class="btn" type="button" data-act="add-acct">Add account</button></div>
+      </form>
+      ${cur && multiAcct() ? `<div class="rule"></div><div class="f"><span class="lbl">Remove ${esc(cur.name)}</span><p class="muted small">Deletes the account and its ${plural(acctTrades(cur.id).length, 'trade')}. Export a backup first if you might want them back.</p><div><button class="btn danger" type="button" data-act="del-acct">Delete ${esc(cur.name)}</button></div></div>` : ''}`,
+      `<button class="btn" type="button" data-act="close">Done</button><span class="spacer"></span><button class="btn" type="button" data-act="settings">Account settings</button>`);
+    $('#acct-form').addEventListener('submit', (e) => { e.preventDefault(); actions['add-acct'](); });
+  }
+  function addAccount() {
+    const name = $('#ac-name').value.trim();
+    const bal = num($('#ac-bal').value);
+    const err = $('#ac-err');
+    if (!name) { err.textContent = 'Give the account a name.'; err.hidden = false; $('#ac-name').focus(); return; }
+    if (accounts().some((a) => a.name.toLowerCase() === name.toLowerCase())) { err.textContent = 'You already have an account with that name.'; err.hidden = false; $('#ac-name').focus(); return; }
+    stampAccounts();
+    const base = activeAcct() || accounts()[0];
+    const a = { id: `a-${Date.now().toString(36)}`, name, number: '', startingBalance: Number.isFinite(bal) && bal > 0 ? bal : 0,
+      dailyLossLimit: M.num(base.dailyLossLimit), prop: { ...(base.prop || {}), on: false }, goals: { pnl: 0, maxRed: 0 } };
+    syncAccountBack();
+    accounts().push(a);
+    persistTrades();
+    switchAccount(a.id);
+    closeSheet();
+    toast(`Added ${name}. You're now in this account.`);
+  }
+  function deleteAccount() {
+    const a = activeAcct();
+    if (!a || !multiAcct()) return;
+    const n = acctTrades(a.id).length;
+    confirmInSheet(`Delete ${a.name} and its ${plural(n, 'trade')}?`, 'Delete account', () => {
+      stampAccounts();
+      S._all = S._all.filter((t) => t.account !== a.id);
+      S.settings.accounts = accounts().filter((x) => x.id !== a.id);
+      S.settings.activeAccount = accounts()[0].id;
+      mirrorAccount();
+      persistTrades(); Store.saveSettings(S.settings);
+      closeSheet(); render(); toast(`Deleted ${a.name}`);
+    });
   }
 
   // ---------------------------------------------------------------- CSV
@@ -1400,11 +1717,13 @@
     imp.text = null; imp.result = null; imp.fresh = [];
     openSheet('import', 'Import trades', `
       <div class="f"><label for="im-format">File type</label><select id="im-format" class="field">${Csv.FORMATS.map((f, i) => `<option value="${i}">${esc(f.label)}</option>`).join('')}</select><small class="hint" id="im-help">${esc(IMPORT_HELP[0])}</small></div>
+      ${multiAcct() ? `<div class="f"><label for="im-acct">Import into</label><select id="im-acct" class="field">${accounts().map((a) => `<option value="${esc(a.id)}"${a.id === newTradeAcct() ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></div>` : ''}
       <div class="f"><span class="lbl">CSV file</span><label class="drop" for="im-file" id="im-drop"><svg class="icon"><use href="#i-up"/></svg><span id="im-name">Choose or drop a .csv file</span></label><input type="file" id="im-file" accept=".csv,text/csv,text/plain" hidden></div>
       <div id="im-result" class="stack"></div>`,
       `<button class="btn" type="button" data-act="close">Cancel</button><button class="btn primary" type="button" data-act="do-import" id="im-go" disabled>Import</button>`);
     $('#im-format').addEventListener('change', (e) => { $('#im-help').textContent = IMPORT_HELP[+e.target.value] || ''; parseImport(); });
     $('#im-file').addEventListener('change', (e) => readImport(e.target.files[0]));
+    if ($('#im-acct')) $('#im-acct').addEventListener('change', parseImport);
     const drop = $('#im-drop');
     ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); }));
     ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
@@ -1417,16 +1736,18 @@
     reader.readAsText(file);
   }
   const tradeSig = (t) => [t.date, t.time, t.ticker, t.direction, t.entry, t.exit, t.units].join('|');
+  const importAcct = () => ($('#im-acct') ? $('#im-acct').value : newTradeAcct());
   function parseImport() {
     if (!imp.text) return;
     const fmt = Csv.FORMATS[+$('#im-format').value] || Csv.FORMATS[0];
     const res = Csv.importTrades(imp.text, { format: fmt.id });
-    const have = new Set(S.trades.map(tradeSig));
+    imp.acct = importAcct();
+    const have = new Set(acctTrades(imp.acct).map(tradeSig));
     imp.fresh = res.trades.filter((t) => !have.has(tradeSig(t)));
     imp.result = res;
     const dupes = res.trades.length - imp.fresh.length;
     const notes = [];
-    if (dupes) notes.push(`${plural(dupes, 'trade')} already in your journal will be skipped.`);
+    if (dupes) notes.push(`${plural(dupes, 'trade')} already in ${multiAcct() ? esc(acctName(imp.acct)) : 'your journal'} will be skipped.`);
     if (res.skipped) notes.push(`${plural(res.skipped, 'row')} couldn't be read${res.errors[0] ? `, for example: ${res.errors[0]}` : '.'}`);
     if (res.open && res.open.length) notes.push(`Still open at the end of the file, not imported: ${res.open.map((o) => `${o.symbol} ${o.qty > 0 ? '+' : ''}${o.qty}`).join(', ')}.`);
     const net = r2(imp.fresh.reduce((a, t) => a + t.pnl, 0));
@@ -1441,15 +1762,15 @@
     go.disabled = !imp.fresh.length;
     go.textContent = imp.fresh.length ? `Import ${plural(imp.fresh.length, 'trade')}` : 'Import';
   }
-  function mergeImported(trades, skipped = 0) {
-    const have = new Set(S.trades.map(tradeSig));
+  function mergeImported(trades, skipped = 0, acct = newTradeAcct()) {
+    const have = new Set(acctTrades(acct).map(tradeSig));
     const stamp = new Date().toISOString();
-    const fresh = trades.filter((t) => !have.has(tradeSig(t))).map((t) => ({ ...t, createdAt: stamp, history: [], notes: t.notes || 'Imported from CSV.' }));
+    const fresh = trades.filter((t) => !have.has(tradeSig(t))).map((t) => ({ ...t, account: acct, createdAt: stamp, history: [], notes: t.notes || 'Imported from CSV.' }));
     const dupes = trades.length - fresh.length;
     fresh.forEach((t) => { if (t.setup && !S.settings.strategies.includes(t.setup)) S.settings.strategies.push(t.setup); });
-    S.trades = [...fresh, ...S.trades];
+    S._all = [...fresh, ...S._all];
     persistTrades(); persistSettings(); render();
-    toast(`Imported ${plural(fresh.length, 'trade')}${dupes ? ` · ${dupes} duplicates skipped` : ''}${skipped ? ` · ${skipped} rows skipped` : ''}`);
+    toast(`Imported ${plural(fresh.length, 'trade')}${multiAcct() ? ` into ${acctName(acct)}` : ''}${dupes ? ` · ${dupes} duplicates skipped` : ''}${skipped ? ` · ${skipped} rows skipped` : ''}`);
     return fresh.length;
   }
 
@@ -1512,6 +1833,14 @@
   // ---------------------------------------------------------------- events
   const actions = {
     shortcuts: () => showShortcuts(),
+    accounts: () => showAccounts(),
+    'switch-acct': (el) => {
+      const id = el.dataset.id;
+      closeSheet();
+      if (id !== S.settings.activeAccount) { switchAccount(id); toast(id === ALL ? 'Showing all accounts' : `Switched to ${acctName(id)}`); }
+    },
+    'add-acct': () => addAccount(),
+    'del-acct': () => deleteAccount(),
     install: () => installApp(),
     'app-reload': () => applyUpdate(),
     calc: () => showCalc(),
@@ -1537,7 +1866,7 @@
     'clear-plan': () => confirmInSheet("Remove today's plan?", 'Remove', () => { delete S.plans[todayStr()]; savePlans(); closeSheet(); render(); toast('Plan removed'); }),
     'today-journal': () => showDay(todayStr()),
     'save-review': () => saveReview(),
-    'do-import': () => { if (!imp.fresh.length) return; closeSheet(); mergeImported(imp.fresh, imp.result ? imp.result.skipped : 0); },
+    'do-import': () => { if (!imp.fresh.length) return; closeSheet(); mergeImported(imp.fresh, imp.result ? imp.result.skipped : 0, imp.acct); },
     'add-rule': () => addTag('rules', '#st-new-rule'),
     close: closeSheet,
     save: saveTrade,
@@ -1554,6 +1883,11 @@
     },
     zoom: (el) => el.classList.toggle('zoomed'),
     'remove-shot': () => { form.shot = null; $('#lf-thumb').hidden = true; $('#lf-shot').value = ''; $('#lf-shot-name').textContent = 'Drop, paste or choose an image'; },
+    goals: () => showGoals(),
+    'save-goals': () => saveGoals(),
+    playbook: (el) => showPlaybook(el.dataset.setup),
+    'save-playbook': () => savePlaybook(),
+    'pb-remove-shot': () => { pb.shot = null; $('#pb-thumb').hidden = true; $('#pb-shot').value = ''; $('#pb-shot-name').textContent = 'Drop, paste or choose an image'; },
     'alltime-insights': () => {
       S.period = 0;
       $$('[data-period]').forEach((x) => x.setAttribute('aria-pressed', x.dataset.period === '0'));
@@ -1611,11 +1945,11 @@
       toast('Get started hidden', null, { label: 'Undo', run: () => { S.settings.onboard.hidden = false; persistSettings(); renderSampleNote(); } });
     },
     'remove-samples': () => {
-      const before = S.trades;
-      const kept = S.trades.filter((t) => !String(t.id).startsWith('demo-'));
+      const before = S._all;
+      const kept = S._all.filter((t) => !String(t.id).startsWith('demo-'));
       const removed = before.length - kept.length;
-      S.trades = kept; persistTrades(); render();
-      toast(`Removed ${plural(removed, 'sample trade')}`, null, { label: 'Undo', run: () => { S.trades = before; persistTrades(); render(); } });
+      S._all = kept; persistTrades(); render();
+      toast(`Removed ${plural(removed, 'sample trade')}`, null, { label: 'Undo', run: () => { S._all = before; persistTrades(); render(); } });
     },
     'add-setup': () => addTag('strategies', '#st-new-setup'),
     'add-mistake': () => addTag('mistakeTags', '#st-new-mistake'),
@@ -1627,15 +1961,15 @@
     },
     restore: () => $('#backup-input').click(),
     demo: () => confirmInSheet('Add sample trades from the last 6 weeks?', 'Add samples', () => {
-      const demo = Store.generateDemoTrades().filter((d) => !S.trades.some((t) => t.id === d.id));
+      const demo = Store.generateDemoTrades().filter((d) => !S._all.some((t) => t.id === d.id));
       S.trades = [...demo, ...S.trades]; persistTrades(); closeSheet(); render(); toast(`Added ${plural(demo.length, 'sample trade')}`);
     }),
-    wipe: () => confirmInSheet(`Permanently delete all ${plural(S.trades.length, 'trade')}, journal entries, plans and reviews?`, 'Delete everything', () => {
-      S.trades = []; S.dayNotes = {}; S.plans = {}; S.reviews = {};
+    wipe: () => confirmInSheet(`Permanently delete all ${plural(S._all.length, 'trade')}${multiAcct() ? ' in every account' : ''}, journal entries, plans and reviews?`, 'Delete everything', () => {
+      S._all = []; S.dayNotes = {}; S.plans = {}; S.reviews = {};
       persistTrades(); Store.saveDayNotes(S.dayNotes); savePlans(); saveReviews(); closeSheet(); render(); toast('Journal cleared');
     }),
   };
-  const backupText = () => Store.backup(S.trades, S.settings, S.dayNotes, { plans: S.plans, reviews: S.reviews, prefs: S.prefs });
+  const backupText = () => Store.backup(S._all, S.settings, S.dayNotes, { plans: S.plans, reviews: S.reviews, prefs: S.prefs });
 
   const pressHandlers = [
     ['[data-range]', (b) => { S.range = +b.dataset.range; $$('[data-range]').forEach((x) => x.setAttribute('aria-pressed', x === b)); equitySVG(since(S.range)); }],
@@ -1660,6 +1994,11 @@
       setAppearance(b.dataset.appearance);
       $$('[data-appearance]').forEach((x) => x.setAttribute('aria-pressed', x === b));
       const scroll = $('#sheet-body').scrollTop; showSettings(); $('#sheet-body').scrollTop = scroll;
+    }],
+    ['[data-grade]', (b) => {
+      form.grade = form.grade === b.dataset.grade ? null : b.dataset.grade;
+      $$('[data-grade]').forEach((x) => x.setAttribute('aria-pressed', x.dataset.grade === form.grade));
+      $('#lf-grade-hint').textContent = form.grade ? GRADE_HELP[form.grade] : 'How well you ran the trade, win or lose. Optional.';
     }],
     ['[data-plan]', (b) => { form.plan = form.plan === b.dataset.plan ? null : b.dataset.plan; form.planTouched = true; syncPlan(); }],
     ['[data-plan-setup]', (b) => b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true')],
@@ -1825,9 +2164,12 @@
     if (inputMode === 'pointer' && a && a !== document.body && !/INPUT|TEXTAREA|SELECT/.test(a.tagName)) a.blur();
   }
   document.addEventListener('paste', (e) => {
-    if (S.sheet !== 'log') return;
+    if (S.sheet !== 'log' && S.sheet !== 'playbook') return;
     const item = [...(e.clipboardData?.items || [])].find((i) => i.type.startsWith('image/'));
-    if (item) { e.preventDefault(); $('#lf-more').open = true; attachImage(item.getAsFile()); }
+    if (!item) return;
+    e.preventDefault();
+    if (S.sheet === 'playbook') { attachPlaybookImage(item.getAsFile()); return; }
+    $('#lf-more').open = true; attachImage(item.getAsFile());
   });
 
   let qt;
@@ -1848,8 +2190,8 @@
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { Glass.refresh(); applyBackground(); render(); });
   let bgResize; window.addEventListener('resize', () => { clearTimeout(bgResize); bgResize = setTimeout(() => { applyBackground(); pillPlaced = false; placeNavPill(); }, 200); });
   window.addEventListener('storage', (e) => {
-    if (e.key === Store.KEYS.trades) { S.trades = Store.loadTrades() || []; render(); }
-    if (e.key === Store.KEYS.settings) { S.settings = Store.loadSettings(); render(); }
+    if (e.key === Store.KEYS.trades) { S._all = Store.loadTrades() || []; stampAccounts(); render(); }
+    if (e.key === Store.KEYS.settings) { S.settings = Store.loadSettings(); ensureAccounts(); render(); }
   });
 
   // ---------------------------------------------------------------- install as an app (PWA)
@@ -1919,14 +2261,17 @@
     document.documentElement.classList.toggle('no-shortcuts', S.settings.shortcuts === false);
     applyBackground();
     Glass.refresh();
+    ensureAccounts();
     const saved = Store.loadTrades();
-    if (saved) S.trades = saved;
+    if (saved) S._all = saved;
     else if (!S.settings.seeded) {
-      S.trades = Store.generateDemoTrades();
+      S._all = Store.generateDemoTrades();
       S.settings.seeded = true;
+      stampAccounts();
       persistTrades(); persistSettings();
     }
-    S.trades = S.trades.map((t) => ({ mistakes: [], notes: '', fees: 0, multiplier: 1, ...t }));
+    S._all = S._all.map((t) => ({ mistakes: [], notes: '', fees: 0, multiplier: 1, ...t }));
+    stampAccounts();
     setView(location.hash.slice(1) || 'today');
     handleLaunchAction();
     maybeRemindBackup();

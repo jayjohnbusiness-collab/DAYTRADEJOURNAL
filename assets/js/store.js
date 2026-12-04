@@ -35,6 +35,11 @@
     riskPerTrade: 250,
     riskUnit: 'dollars',
     prop: { on: false, target: 3000, maxDD: 2500, ddMode: 'trailing', lockAt: null, consistency: 0, minDays: 0, startDate: '' },
+    breakeven: 'exclude', // how $0 trades count in win rate: 'exclude', 'win' or 'loss'
+    goals: { pnl: 0, maxRed: 0 }, // monthly goals for the active account
+    playbook: {}, // { setup name: { rules, shot } }
+    accounts: null, // [{ id, name, number, startingBalance, dailyLossLimit, prop, goals }], built on first load
+    activeAccount: null, // an account id, or 'all'
     rules: ['Only A+ setups from my playbook', 'Stop placed before entry', 'No trades in the first 5 minutes', 'Walk away after 2 losses in a row'],
   };
 
