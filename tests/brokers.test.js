@@ -108,3 +108,74 @@ test('an explicit format overrides detection and open positions are reported', (
   assert.equal(r.open.length, 1);
   assert.equal(r.open[0].symbol, 'SPY');
 });
+
+const TV_HEADER = 'Symbol,Side,Type,Quantity,Limit price,Stop price,Fill price,Commission,Placing time,Closing time,Order ID,Level ID,Leverage,Margin';
+
+test('TradingView order history: continuous futures use their contract point value', () => {
+  const csv = [
+    TV_HEADER,
+    'CME_MINI:ES1!,Sell,Market,3,,,6886.75,,2026-01-21 09:12:25,2026-01-21 09:12:25,1,,,',
+    'CME_MINI:ES1!,Buy,Market,3,,,6846.5,,2026-01-21 09:12:26,2026-01-21 09:12:26,2,,,',
+    'CME_MINI:MES1!,Sell,Limit,4,6663.25,,6663.25,,2026-03-13 10:40:02,2026-03-13 10:41:10,3,,,',
+    'CME_MINI:MES1!,Buy,Market,4,,,6639.75,,2026-03-13 10:49:44,2026-03-13 10:49:44,4,,,',
+    'CME_MINI:MES1!,Buy,Limit,1,6500,,,,2026-03-13 11:00:00,2026-03-13 11:30:00,5,,,',
+  ].join('\n');
+  const r = Csv.importTrades(csv);
+  assert.equal(r.format, 'tradingview');
+  assert.equal(r.trades.length, 2);
+  assert.equal(r.skipped, 1, 'the unfilled limit order is skipped');
+  assert.deepEqual(r.errors, []);
+  const [es, mes] = r.trades;
+  assert.equal(es.ticker, 'ES');
+  assert.equal(es.direction, 'SHORT');
+  assert.equal(es.multiplier, 50);
+  assert.equal(es.assetClass, 'FUTURES');
+  assert.equal(es.date, '2026-01-21');
+  assert.equal(es.time, '09:12');
+  assert.equal(es.pnl, 6037.5);
+  assert.equal(mes.ticker, 'MES');
+  assert.equal(mes.multiplier, 5);
+  assert.equal(mes.date, '2026-03-13');
+  assert.equal(mes.time, '10:41', 'the fill (closing) time is used, not the placing time');
+  assert.equal(mes.holdMinutes, 9);
+  assert.equal(mes.pnl, 470);
+});
+
+test('TradingView: an order that reverses a position closes one trade and opens another', () => {
+  const csv = [
+    TV_HEADER,
+    'CME_MINI:ES1!,Buy,Market,3,,,6794,,2026-02-05 17:40:00,2026-02-05 17:40:00,1,,,',
+    'CME_MINI:ES1!,Sell,Market,6,,,6793,,2026-02-05 17:45:39,2026-02-05 17:45:39,2,,,',
+    'CME_MINI:ES1!,Buy,Market,3,,,6790,,2026-02-05 17:50:00,2026-02-05 17:50:00,3,,,',
+  ].join('\n');
+  const r = Csv.importTrades(csv);
+  assert.equal(r.trades.length, 2);
+  const [long, short] = r.trades;
+  assert.deepEqual([long.direction, long.entry, long.exit, long.units, long.pnl], ['LONG', 6794, 6793, 3, -150]);
+  assert.deepEqual([short.direction, short.entry, short.exit, short.units, short.pnl, short.time], ['SHORT', 6793, 6790, 3, 450, '17:45']);
+  assert.deepEqual(r.open, []);
+});
+
+test('TradingView: each closing order is its own trade, priced against the average entry', () => {
+  const csv = [
+    TV_HEADER,
+    'CME_MINI:ES1!,Sell,Market,1,,,7003,,2026-01-28 15:50:21,2026-01-28 15:50:21,1,,,',
+    'CME_MINI:ES1!,Sell,Market,2,,,7003,,2026-01-28 15:50:21,2026-01-28 15:50:21,2,,,',
+    'CME_MINI:ES1!,Buy,Market,1,,,7007.5,,2026-01-28 15:50:22,2026-01-28 15:50:22,3,,,',
+    'CME_MINI:ES1!,Buy,Market,2,,,7007.5,,2026-01-28 15:50:22,2026-01-28 15:50:22,4,,,',
+  ].join('\n');
+  const r = Csv.importTrades(csv);
+  assert.deepEqual(r.trades.map((t) => [t.units, t.pnl]), [[1, -225], [2, -450]]);
+});
+
+test('TradingView symbols: exchange prefixes, continuous and dated contracts', () => {
+  const cases = {
+    'CME_MINI:ES1!': ['ES', 'ES'], 'CME_MINI:MES1!': ['MES', 'MES'], 'CME_MINI:MES2!': ['MES', 'MES'],
+    'CME_MINI:NQ1!': ['NQ', 'NQ'], 'COMEX:GC1!': ['GC', 'GC'], 'CME_MINI:ESH2026': ['ESH2026', 'ES'],
+    'NASDAQ:AAPL': ['AAPL', null], NQZ5: ['NQZ5', 'NQ'], AAPL: ['AAPL', null],
+  };
+  for (const [sym, [clean, root]] of Object.entries(cases)) {
+    assert.equal(Csv.cleanSymbol(sym), clean, sym);
+    assert.equal(Csv.futuresRoot(sym), root, sym);
+  }
+});

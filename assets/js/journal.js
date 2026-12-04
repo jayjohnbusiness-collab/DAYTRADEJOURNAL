@@ -1357,8 +1357,9 @@
 
   // ---------------------------------------------------------------- CSV
   const IMPORT_HELP = [
-    'Zenith recognises Tradovate, NinjaTrader and fill-by-fill broker files, and falls back to one row per trade.',
+    'Zenith recognises Tradovate, TradingView, NinjaTrader and fill-by-fill broker files, and falls back to one row per trade.',
     'Use the Performance report export, which has one row per round trip with buy and sell prices.',
+    'In the Trading Panel, open History, then Order History, and export it. Filled orders are joined into trades; futures like CME_MINI:ES1! use their contract value ($50 a point for ES, $5 for MES). Times are read as shown in TradingView.',
     'Export the Trades list from Trade Performance. Commission and entry and exit times are read too.',
     'Export the account statement. Zenith finds the trade history section and joins partial fills into trades.',
     'Use a Trades report or Flex query with Symbol, Date/Time, Quantity, T. Price and Comm/Fee.',
