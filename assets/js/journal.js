@@ -268,6 +268,7 @@
     }
 
     equitySVG(since(S.range));
+    renderAllTime();
 
     const m = summary(since(30));
     const prior = S.trades.filter((t) => { const d = pdate(t.date); const a = new Date(); a.setHours(0, 0, 0, 0); const b = new Date(a); a.setDate(a.getDate() - 59); b.setDate(b.getDate() - 29); return d >= a && d < b; });
@@ -309,6 +310,33 @@
       if (q && !`${t.ticker} ${t.setup} ${t.notes || ''} ${t.emotion} ${(t.mistakes || []).join(' ')}`.toLowerCase().includes(q)) return false;
       return true;
     });
+  }
+
+  /** Today: the running total across every trade in the journal. */
+  function renderAllTime() {
+    const s = summary(S.trades);
+    const net = r2(S.trades.reduce((a, t) => a + t.pnl, 0));
+    const pl = $('#at-pl');
+    pl.textContent = money(net);
+    pl.className = `at-num num ${cls(net)}`;
+    if (!S.trades.length) {
+      $('#at-sub').textContent = 'Log or import trades to see your running total.';
+      $('#at-facts').innerHTML = '';
+      return;
+    }
+    const first = S.trades.reduce((a, t) => (t.date < a ? t.date : a), S.trades[0].date);
+    const days = Object.entries(M.dailyPnl(S.trades)).map(([d, v]) => [d, v.net]);
+    const best = days.reduce((a, b) => (b[1] > a[1] ? b : a));
+    const worst = days.reduce((a, b) => (b[1] < a[1] ? b : a));
+    const day = (d) => fmtDay(d, { month: 'short', day: 'numeric', year: 'numeric' });
+    $('#at-sub').innerHTML = `${plural(s.count, 'trade')} since ${esc(day(first))} · ${s.winRate.toFixed(0)}% win rate <button type="button" class="link" data-act="alltime-insights">All-time insights</button>`;
+    const fact = (label, value, note, tone) => `<div><dt>${label}</dt><dd><b class="num ${tone || ''}">${value}</b>${note ? `<span>${esc(note)}</span>` : ''}</dd></div>`;
+    $('#at-facts').innerHTML = [
+      fact('Account balance', money(M.num(S.settings.startingBalance) + net, false), `from ${money(M.num(S.settings.startingBalance), false)}`),
+      fact('Best day', money(best[1]), best[1] > 0 ? day(best[0]) : 'No green day yet', cls(best[1])),
+      fact('Worst day', money(worst[1]), worst[1] < 0 ? day(worst[0]) : 'No red day yet', cls(worst[1])),
+      fact('Max drawdown', s.drawdown.amount ? `−${money(s.drawdown.amount, false)}` : money(0, false), 'peak to trough', s.drawdown.amount ? 'loss' : ''),
+    ].join('');
   }
 
   function renderJournal() {
@@ -1526,6 +1554,11 @@
     },
     zoom: (el) => el.classList.toggle('zoomed'),
     'remove-shot': () => { form.shot = null; $('#lf-thumb').hidden = true; $('#lf-shot').value = ''; $('#lf-shot-name').textContent = 'Drop, paste or choose an image'; },
+    'alltime-insights': () => {
+      S.period = 0;
+      $$('[data-period]').forEach((x) => x.setAttribute('aria-pressed', x.dataset.period === '0'));
+      location.hash = 'insights';
+    },
     'sel-start': () => startSelecting(false),
     'sel-done': () => stopSelecting(),
     'sel-all': () => {

@@ -5,7 +5,7 @@ A calm, minimalist day trading journal that runs entirely in the browser. Trades
 ## Features
 
 - **Get started**: on first visit, Today shows a four-step checklist (log or import a trade, set your loss limit and rules, plan your day, clear the sample trades). Steps tick themselves off, and the card can be hidden.
-- **Today**: today's P&L with the daily loss limit, plan for the day (max trades, allowed setups, rules checklist, bias), equity curve, key stats, coaching tip, weekly review card and recent trades.
+- **Today**: today's P&L with the daily loss limit, an all-time P&L card (account balance, best and worst day, max drawdown, with a link to all-time Insights), plan for the day (max trades, allowed setups, rules checklist, bias), equity curve, key stats, coaching tip, weekly review card and recent trades.
 - **Prop account rules**: profit target, max drawdown (trailing, end-of-day or static, with an optional lock balance), consistency rule and minimum trading days. An evaluation card on Today shows progress and drawdown room, and the log form warns before a trade would break a rule.
 - **Size calculator** (`C`): risk in dollars or % of balance, entry and stop give whole contracts or shares, with daily-loss and drawdown room. "Log this trade" fills in a new trade.
 - **Install as an app**: works offline after the first visit, with home-screen shortcuts for Log trade and Size calculator. Install from Settings → App (or the browser's install option; on iPhone, Share → Add to Home Screen). Needs https, which GitHub Pages provides.
