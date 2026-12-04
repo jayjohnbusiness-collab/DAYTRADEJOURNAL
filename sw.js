@@ -1,11 +1,12 @@
 /*
  * Zenith Journal service worker: makes the app open offline.
- * - Pages: network first (always fresh when online), cached copy when offline.
- * - App files and fonts: served from cache immediately and refreshed in the background.
+ * - Pages and app files: network first (always the current version when online), cached copy when offline.
+ *   Serving code from the cache first could pair a new page with old scripts after an update.
+ * - Fonts: served from cache immediately and refreshed in the background.
  * Trades are never stored here; they live in the browser's localStorage.
  * Bump VERSION when the list of app files changes.
  */
-const VERSION = 'zenith-v2';
+const VERSION = 'zenith-v3';
 const SHELL = [
   './', './index.html', './manifest.webmanifest',
   './assets/css/journal.css',
@@ -55,6 +56,15 @@ self.addEventListener('fetch', (event) => {
   const sameOrigin = url.origin === self.location.origin;
   const fonts = url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com';
   if (!sameOrigin && !fonts) return;
+
+  if (sameOrigin) {
+    event.respondWith(
+      fetch(request)
+        .then((response) => remember(request, response))
+        .catch(() => caches.match(request, { ignoreSearch: true })),
+    );
+    return;
+  }
 
   event.respondWith(
     caches.match(request).then((cached) => {
