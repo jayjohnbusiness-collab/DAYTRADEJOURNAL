@@ -159,6 +159,7 @@
           <div class="head-actions">
             <button class="btn" type="button" data-act="import"><svg class="icon"><use href="#i-up"/></svg>Import CSV</button>
             <button class="btn" type="button" data-act="export-csv"><svg class="icon"><use href="#i-down"/></svg>Export</button>
+            <button class="btn" type="button" data-act="sel-start" id="sel-start" aria-keyshortcuts="Control+A Meta+A">Select</button>
           </div>
         </div>
         <div class="toolbar">
@@ -177,6 +178,13 @@
           <label class="date-f"><span>From</span><input class="field num" type="date" id="f-from"></label>
           <label class="date-f"><span>To</span><input class="field num" type="date" id="f-to"></label>
           <button class="btn quiet" type="button" data-act="clear-filters">Clear</button>
+        </div>
+        <div class="selbar" id="selbar" role="toolbar" aria-label="Selected trades" data-glass data-clip hidden>
+          <span class="sel-count" id="sel-count" aria-live="polite"></span>
+          <button class="btn" type="button" data-act="sel-all" id="sel-all"></button>
+          <span class="spacer"></span>
+          <button class="btn danger-solid" type="button" data-act="sel-delete" id="sel-delete" aria-keyshortcuts="Delete">Delete</button>
+          <button class="btn" type="button" data-act="sel-done">Done</button>
         </div>
         <div id="days"></div>
         <div class="more-wrap"><button class="btn" type="button" data-act="more-days" id="more-days" hidden>Show earlier days</button></div>

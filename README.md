@@ -11,7 +11,7 @@ A calm, minimalist day trading journal that runs entirely in the browser. Trades
 - **Install as an app**: works offline after the first visit, with home-screen shortcuts for Log trade and Size calculator. Install from Settings → App (or the browser's install option; on iPhone, Share → Add to Home Screen). Needs https, which GitHub Pages provides.
 - **Lockout**: hitting the loss limit or your max trades switches Today to "Done for today". Logging another trade needs a confirmation and is marked as breaking the plan.
 - **Logging**: one-line quick entry (`NQ short 21040 21010 2 stop 21050`), per-symbol memory of size and setup, and automatic $/point for futures. Options use ×100. Also: stop, $ risk, points or manual R; fees, hold time, mindset, mistakes, notes and chart screenshots (choose, drag or paste).
-- **Journal**: trades grouped by day, search and filters, edit, duplicate, delete and full edit history.
+- **Journal**: trades grouped by day, search and filters, edit, duplicate, delete and full edit history. **Select** (or `Ctrl`/`⌘`+`A`) picks several trades at once: tap rows, **Select day**, or **Select all** (everything the current search and filters show), then **Delete** with a confirmation and Undo.
 - **Calendar**: monthly P&L heatmap with weekly totals and a daily journal entry for each day.
 - **Insights**: weekly review (three questions, with next week's rule shown on Today), setups, time of day, mindset, R distribution, symbols, mistakes and plan discipline.
 - **Import / export**: broker CSVs from Tradovate, NinjaTrader, Thinkorswim, Interactive Brokers and Webull, or any one-row-per-trade or one-row-per-fill file. Partial fills are joined into trades. CSV export, plus JSON backup and restore.

@@ -46,6 +46,7 @@
     view: 'today',
     range: 30,
     period: 7,
+    sel: null, // Set of selected trade ids while selecting in the Journal
     filters: { res: 'all', q: '', setup: '', side: '', from: '', to: '' },
     dayLimit: 20,
     cal: (() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1); })(),
@@ -128,7 +129,8 @@
   // ---------------------------------------------------------------- shared renderers
   function tradeRow(t, showDate) {
     const when = showDate ? fmtDay(t.date, { month: 'short', day: 'numeric' }) : t.time;
-    return `<button type="button" class="row" data-trade="${esc(t.id)}">
+    const picking = S.sel && !showDate;
+    return `<button type="button" class="row" data-trade="${esc(t.id)}"${picking ? ` aria-pressed="${S.sel.has(String(t.id))}"` : ''}>${picking ? '<span class="pick" aria-hidden="true"><svg class="icon"><use href="#i-check"/></svg></span>' : ''}
       <span class="t num">${esc(when)}</span>
       <span class="sym">${esc(t.ticker)}${t.mistakes && t.mistakes.length ? '<span class="flag" title="Has a mistake tag"></span>' : ''}${t.planStatus === 'broke' ? '<span class="flag warn" title="Broke plan"></span>' : ''}${t.screenshot ? '<svg class="icon tiny" aria-label="Has screenshot"><use href="#i-image"/></svg>' : ''}</span>
       <span class="side">${sideLabel(t.direction)}</span>
@@ -320,11 +322,78 @@
     const byDay = new Map();
     for (const t of [...list].sort((a, b) => ts(b) - ts(a))) { if (!byDay.has(t.date)) byDay.set(t.date, []); byDay.get(t.date).push(t); }
     const days = [...byDay].slice(0, S.dayLimit);
+    // Selection never reaches trades the filters hide, so Delete only removes what you can see.
+    if (S.sel) { const shown = new Set(list.map((t) => String(t.id))); S.sel = new Set([...S.sel].filter((id) => shown.has(id))); }
+    $('#days').classList.toggle('selecting', !!S.sel);
     $('#days').innerHTML = days.length ? days.map(([d, items]) => {
       const n = r2(items.reduce((a, t) => a + t.pnl, 0));
-      return `<div class="day"><div class="day-h"><h2><button type="button" class="link" data-day="${d}">${esc(fmtDay(d))}</button></h2><span>${plural(items.length, 'trade')} · <span class="num ${cls(n)}">${money(n)}</span></span></div><div class="rows">${items.map((t) => tradeRow(t)).join('')}</div></div>`;
+      const title = S.sel ? esc(fmtDay(d)) : `<button type="button" class="link" data-day="${d}">${esc(fmtDay(d))}</button>`;
+      const pickDay = S.sel ? `<button type="button" class="link sel-day" data-act="sel-day" data-d="${d}"></button>` : '';
+      return `<div class="day"><div class="day-h"><h2>${title}</h2><span>${pickDay}${plural(items.length, 'trade')} · <span class="num ${cls(n)}">${money(n)}</span></span></div><div class="rows">${items.map((t) => tradeRow(t)).join('')}</div></div>`;
     }).join('') : `<p class="empty">${S.trades.length ? 'No trades match. Clear the search or filters.' : 'Your journal is empty. Log a trade or import a CSV from your broker.'}</p>`;
     $('#more-days').hidden = byDay.size <= S.dayLimit;
+    $('#sel-start').hidden = !!S.sel || !S.trades.length;
+    syncSelection();
+  }
+
+  // ---------------------------------------------------------------- journal: select several trades
+  /** Update checkmarks, day buttons and the selection bar without redrawing the list. */
+  function syncSelection() {
+    const bar = $('#selbar');
+    bar.hidden = !S.sel;
+    if (!S.sel) return;
+    const list = journalList();
+    const n = S.sel.size, all = list.length > 0 && n === list.length;
+    $('#sel-count').textContent = n ? `${plural(n, 'trade')} selected` : 'Select trades to delete';
+    const allBtn = $('#sel-all');
+    allBtn.textContent = all ? 'Deselect all' : `Select all ${list.length}`;
+    allBtn.disabled = !list.length;
+    $('#sel-delete').disabled = !n;
+    $('#sel-delete').textContent = n ? `Delete ${n}` : 'Delete';
+    $$('#days .row[data-trade]').forEach((r) => {
+      const on = S.sel.has(r.dataset.trade);
+      r.setAttribute('aria-pressed', on);
+      r.classList.toggle('picked', on);
+    });
+    $$('#days .sel-day').forEach((b) => {
+      const ids = list.filter((t) => t.date === b.dataset.d).map((t) => String(t.id));
+      const every = ids.length && ids.every((id) => S.sel.has(id));
+      b.textContent = every ? 'Deselect day' : 'Select day';
+      b.setAttribute('aria-label', `${every ? 'Deselect' : 'Select'} all trades on ${fmtDay(b.dataset.d)}`);
+    });
+  }
+  function startSelecting(selectAll) {
+    if (S.view !== 'journal') return;
+    S.sel = new Set(selectAll ? journalList().map((t) => String(t.id)) : []);
+    renderJournal();
+    const f = $('#selbar button:not([disabled])'); if (f && inputMode === 'keyboard') f.focus({ preventScroll: true });
+  }
+  function stopSelecting() {
+    if (!S.sel) return;
+    S.sel = null;
+    renderJournal();
+  }
+  function toggleSelected(id) {
+    id = String(id);
+    if (S.sel.has(id)) S.sel.delete(id); else S.sel.add(id);
+    syncSelection();
+  }
+  function confirmDeleteSelected() {
+    if (!S.sel || !S.sel.size) return;
+    const n = S.sel.size;
+    openSheet('confirm-delete', `Delete ${plural(n, 'trade')}?`,
+      `<p>They are removed from your journal, calendar and insights. Day journal entries stay. You can undo right after.</p>`,
+      `<span class="spacer"></span><button class="btn" type="button" data-act="close">Cancel</button><button class="btn danger-solid" type="button" data-act="sel-delete-ok">Delete ${plural(n, 'trade')}</button>`);
+  }
+  function deleteSelected() {
+    const ids = S.sel;
+    if (!ids || !ids.size) return;
+    const before = S.trades;
+    S.trades = S.trades.filter((t) => !ids.has(String(t.id)));
+    const removed = before.length - S.trades.length;
+    persistTrades(); closeSheet();
+    S.sel = null; render();
+    toast(`Deleted ${plural(removed, 'trade')}`, null, { label: 'Undo', run: () => { S.trades = before; persistTrades(); render(); toast(`Restored ${plural(removed, 'trade')}`); } });
   }
 
   // ---------------------------------------------------------------- calendar
@@ -523,6 +592,7 @@
   }
   function setView(v) {
     if (!VIEWS.includes(v)) v = 'today';
+    if (v !== 'journal') S.sel = null;
     S.view = v;
     $$('.view').forEach((s) => s.classList.toggle('on', s.dataset.view === v));
     $$('[data-nav]').forEach((a) => (a.dataset.nav === v ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
@@ -1455,6 +1525,21 @@
     },
     zoom: (el) => el.classList.toggle('zoomed'),
     'remove-shot': () => { form.shot = null; $('#lf-thumb').hidden = true; $('#lf-shot').value = ''; $('#lf-shot-name').textContent = 'Drop, paste or choose an image'; },
+    'sel-start': () => startSelecting(false),
+    'sel-done': () => stopSelecting(),
+    'sel-all': () => {
+      const list = journalList();
+      S.sel = S.sel && S.sel.size === list.length ? new Set() : new Set(list.map((t) => String(t.id)));
+      syncSelection();
+    },
+    'sel-day': (el) => {
+      const ids = journalList().filter((t) => t.date === el.dataset.d).map((t) => String(t.id));
+      const every = ids.every((id) => S.sel.has(id));
+      ids.forEach((id) => (every ? S.sel.delete(id) : S.sel.add(id)));
+      syncSelection();
+    },
+    'sel-delete': () => confirmDeleteSelected(),
+    'sel-delete-ok': () => deleteSelected(),
     'cal-latest': () => {
       const latest = S.trades.reduce((a, t) => (t.date > a ? t.date : a), '');
       if (latest) { const [yy, mm] = latest.split('-').map(Number); S.cal = new Date(yy, mm - 1, 1); renderCalendar(); }
@@ -1546,7 +1631,7 @@
     ['[data-plan-setup]', (b) => b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true')],
     ['[data-rm-rule]', (b) => { S.settings.rules = (S.settings.rules || []).filter((x) => x !== b.dataset.rmRule); persistSettings(); b.closest('.chip').remove(); }],
     ['[data-rm-mistake]', (b) => { S.settings.mistakeTags = S.settings.mistakeTags.filter((x) => x !== b.dataset.rmMistake); persistSettings(); b.closest('.chip').remove(); }],
-    ['[data-trade]', (b) => showTrade(b.dataset.trade)],
+    ['[data-trade]', (b) => (S.sel && b.closest('#days') ? toggleSelected(b.dataset.trade) : showTrade(b.dataset.trade))],
     ['[data-day]', (b) => showDay(b.dataset.day)],
   ];
 
@@ -1570,8 +1655,25 @@
       else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
       return;
     }
+    if (!open && handleSelectionKeys(e)) return;
     if (!open) handleShortcut(e);
   });
+
+  function handleSelectionKeys(e) {
+    if (S.view !== 'journal') return false;
+    const el = document.activeElement;
+    if (el && (/INPUT|TEXTAREA|SELECT/.test(el.tagName) || el.isContentEditable)) return false;
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'a') {
+      e.preventDefault();
+      if (!S.sel) startSelecting(true);
+      else { S.sel = new Set(journalList().map((t) => String(t.id))); syncSelection(); }
+      return true;
+    }
+    if (!S.sel) return false;
+    if (e.key === 'Escape') { e.preventDefault(); stopSelecting(); return true; }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && S.sel.size) { e.preventDefault(); confirmDeleteSelected(); return true; }
+    return false;
+  }
 
   // ---------------------------------------------------------------- keyboard shortcuts
   let inputMode = 'pointer';
@@ -1591,10 +1693,12 @@
       [['P'], "Today's plan"],
       [['C'], 'Size calculator'],
       [['I'], 'Import a CSV'],
+      [['Ctrl', 'A'], 'Journal: select all trades (⌘A on Mac)'],
+      [['Delete'], 'Journal: delete the selected trades'],
       [['T'], 'Switch light or dark'],
       [[','], 'Settings'],
       [['?'], 'Show these shortcuts'],
-      [['Esc'], 'Close a panel'],
+      [['Esc'], 'Close a panel or stop selecting'],
     ]],
   ];
   const shortcutsOn = () => S.settings.shortcuts !== false;
