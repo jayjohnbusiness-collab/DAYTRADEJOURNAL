@@ -142,7 +142,7 @@
 
   const FILL_COLS = {
     symbol: ['symbol', 'instrument', 'contract', 'ticker', 'underlying'],
-    time: ['filled time', 'fill time', 'exec time', 'execution time', 'date/time', 'trade time', 'timestamp', 'datetime', 'time', 'date'],
+    time: ['filled time', 'fill time', 'closing time', 'placing time', 'exec time', 'execution time', 'date/time', 'trade time', 'timestamp', 'datetime', 'time', 'date'],
     side: ['side', 'action', 'buy/sell', 'b/s'],
     qty: ['filled', 'fill qty', 'quantity', 'qty', 'shares', 'size'],
     price: ['avg price', 'fill price', 't. price', 'trade price', 'exec price', 'price', 'net price'],
@@ -165,6 +165,7 @@
   function detectFormat(header) {
     const keys = header.map(normKey);
     const has = (k) => keys.includes(k);
+    if (has('fill price') && (has('closing time') || has('placing time'))) return 'tradingview';
     if (has('buyprice') && has('sellprice')) return 'tradovate';
     if (has('market pos.') && has('entry price')) return 'ninjatrader';
     const map = mapHeader(header);
@@ -208,7 +209,7 @@
     const trades = [], errors = [];
     let skipped = 0;
     rows.forEach((r, i) => {
-      const ticker = (r[iSym] || '').toUpperCase();
+      const ticker = cleanSymbol(r[iSym]);
       const qty = Math.abs(money(r[iQty])), buy = money(r[iBuy]), sell = money(r[iSell]);
       const bt = parseDateTime(r[iBT]), st = parseDateTime(r[iST]);
       if (!ticker || !(qty > 0) || !Number.isFinite(buy) || !Number.isFinite(sell)) { skipped++; errors.push(`Row ${i + 2}: incomplete Tradovate row.`); return; }
@@ -227,7 +228,9 @@
 
   /**
    * Execution-by-execution exports (Thinkorswim, IBKR, Webull, most brokers' "fills"):
-   * rebuild round trips per symbol, FIFO, combining partial fills and splitting flips.
+   * rebuild round trips per symbol, combining partial fills and splitting flips.
+   * opts.perExit (TradingView): every order that reduces a position is its own trade, priced against
+   * the position's average entry, which is how TradingView books realized P&L in Balance History.
    */
   function importFills(header, rows, opts) {
     const col = Object.fromEntries(Object.entries(FILL_COLS).map(([k, names]) => [k, pickCol(header, names)]));
@@ -236,10 +239,12 @@
     rows.forEach((r, i) => {
       const status = col.status >= 0 ? String(r[col.status] || '') : '';
       if (status && !/fill|exec|complete/i.test(status)) { skipped++; return; }
-      const symbol = String(r[col.symbol] || '').trim().toUpperCase().replace(/^\//, '');
+      const symbol = cleanSymbol(r[col.symbol]);
       let qty = money(r[col.qty]);
       const price = money(r[col.price]);
       const when = parseDateTime(r[col.time]);
+      // An order with no fill price never filled (cancelled, rejected or still working): skip it quietly.
+      if (symbol && String(r[col.price] || '').trim() === '') { skipped++; return; }
       if (!symbol || !Number.isFinite(qty) || qty === 0 || !Number.isFinite(price)) { skipped++; if (symbol) errors.push(`Row ${i + 2}: missing quantity or price.`); return; }
       if (col.side >= 0) {
         const side = String(r[col.side] || '').trim().toUpperCase();
@@ -265,17 +270,31 @@
     for (const f of fills) {
       let p = pos.get(f.symbol);
       let remaining = f.qty;
-      let feeLeft = f.fee;
+      const feePerUnit = f.fee / Math.abs(f.qty);
+      // One order can close a position and open the opposite one (Sell 6 while long 3 = close 3, short 3).
+      // Each part becomes its own trade, with the order's fee shared by quantity.
       while (remaining !== 0) {
         if (!p || p.qty === 0) {
           p = { qty: 0, dir: Math.sign(remaining), entryQty: 0, entryCost: 0, exitQty: 0, exitCost: 0, fees: 0, first: f.when };
           pos.set(f.symbol, p);
         }
-        p.fees += feeLeft; feeLeft = 0;
         if (Math.sign(remaining) === p.dir) {
+          p.fees += feePerUnit * Math.abs(remaining);
           p.entryQty += Math.abs(remaining); p.entryCost += Math.abs(remaining) * f.price; p.qty += remaining; remaining = 0;
         } else {
           const amt = Math.min(Math.abs(remaining), Math.abs(p.qty));
+          if (opts.perExit) {
+            const open = Math.abs(p.qty), avg = p.entryCost / p.entryQty;
+            const entryFees = p.fees * (amt / open);
+            const part = { dir: p.dir, entryQty: amt, entryCost: avg * amt, exitQty: amt, exitCost: amt * f.price, fees: entryFees + feePerUnit * amt, first: p.first };
+            p.fees -= entryFees; p.entryQty -= amt; p.entryCost -= avg * amt;
+            p.qty += Math.sign(remaining) * amt;
+            remaining -= Math.sign(remaining) * amt;
+            close(f.symbol, part, f.when);
+            if (Math.abs(p.qty) < 1e-9) p.qty = 0;
+            continue;
+          }
+          p.fees += feePerUnit * amt;
           p.exitQty += amt; p.exitCost += amt * f.price;
           p.qty += Math.sign(remaining) * amt;
           remaining -= Math.sign(remaining) * amt;
@@ -301,7 +320,7 @@
     const fmt = format && format !== 'auto' ? format : detectFormat(header);
     const opts = { defaultSetup, idPrefix, stamp: Date.now() };
     if (fmt === 'tradovate') return { ...importTradovate(header, rows, opts), format: fmt, open: [] };
-    if (fmt === 'fills') return { ...importFills(header, rows, opts), format: fmt };
+    if (fmt === 'fills' || fmt === 'tradingview') return { ...importFills(header, rows, { ...opts, perExit: fmt === 'tradingview' }), format: fmt };
     return { ...importRoundTrips(all.slice(h), opts), format: fmt === 'ninjatrader' ? fmt : 'generic', open: [] };
   }
 
@@ -323,7 +342,7 @@
     const now = new Date();
 
     dataRows.forEach((row, i) => {
-      const ticker = (get(row, 'ticker') || '').toUpperCase();
+      const ticker = cleanSymbol(get(row, 'ticker'));
       const entry = money(get(row, 'entry'));
       const exit = money(get(row, 'exit'));
       let pnl = money(get(row, 'pnl'));
@@ -409,20 +428,44 @@
   };
   const MONTH_CODES = 'FGHJKMNQUVXZ';
 
-  /** 'NQZ5', '/NQZ25', 'MNQ DEC25', 'ES 03-26' -> 'NQ' / 'MNQ' / 'ES'; null when not a known future. */
+  /** Drop a TradingView-style exchange prefix: 'CME_MINI:ES1!' -> 'ES1!', 'NASDAQ:AAPL' -> 'AAPL'. */
+  const stripExchange = (s) => { const i = s.lastIndexOf(':'); return i > 0 && i < s.length - 1 ? s.slice(i + 1) : s; };
+
+  /**
+   * Contract root for a futures symbol, or null when it isn't a known future.
+   * 'NQZ5', '/NQZ25', 'MNQ DEC25', 'ES 03-26', TradingView 'CME_MINI:ES1!' (continuous),
+   * 'CME_MINI:MES2!' (next contract) and 'CME_MINI:ESH2026' -> 'NQ' / 'MNQ' / 'ES' / 'MES'.
+   */
   function futuresRoot(symbol) {
-    const s = String(symbol || '').toUpperCase().replace(/^\//, '').trim();
-    if (FUTURES_POINT_VALUE[s]) return s;
-    const first = s.split(/[\s.:]/)[0];
-    if (FUTURES_POINT_VALUE[first]) return first;
-    const m = first.match(/^([A-Z0-9]{1,4}?)([FGHJKMNQUVXZ])(\d{1,2})$/);
-    if (m && FUTURES_POINT_VALUE[m[1]] && MONTH_CODES.includes(m[2])) return m[1];
+    const raw = String(symbol || '').toUpperCase().replace(/^\//, '').trim();
+    for (const s of [stripExchange(raw), raw]) {
+      if (FUTURES_POINT_VALUE[s]) return s;
+      const first = s.split(/[\s.:]/)[0];
+      if (FUTURES_POINT_VALUE[first]) return first;
+      const cont = first.match(/^([A-Z0-9]{1,4}?)\d{1,2}!$/);
+      if (cont && FUTURES_POINT_VALUE[cont[1]]) return cont[1];
+      const m = first.match(/^([A-Z0-9]{1,4}?)([FGHJKMNQUVXZ])(\d{1,4})$/);
+      if (m && FUTURES_POINT_VALUE[m[1]] && MONTH_CODES.includes(m[2])) return m[1];
+    }
     return null;
+  }
+
+  /**
+   * The ticker to store for an imported symbol. TradingView continuous futures become their root
+   * ('CME_MINI:ES1!' -> 'ES') and exchange prefixes are dropped ('NASDAQ:AAPL' -> 'AAPL').
+   */
+  function cleanSymbol(symbol) {
+    const s = String(symbol || '').trim().toUpperCase().replace(/^\//, '');
+    if (!s) return '';
+    const bare = stripExchange(s);
+    if (/\d{1,2}!$/.test(bare)) return futuresRoot(bare) || bare.replace(/\d{1,2}!$/, '');
+    return bare;
   }
 
   const FORMATS = [
     { id: 'auto', label: 'Detect automatically' },
     { id: 'tradovate', label: 'Tradovate (Performance report)' },
+    { id: 'tradingview', label: 'TradingView (Order history, incl. Paper Trading)' },
     { id: 'ninjatrader', label: 'NinjaTrader (Trades export)' },
     { id: 'fills', label: 'Thinkorswim (Account trade history)' },
     { id: 'fills', label: 'Interactive Brokers (Trades / Flex query)' },
@@ -430,7 +473,7 @@
     { id: 'fills', label: 'Other broker: one row per fill' },
     { id: 'generic', label: 'Other: one row per trade' },
   ];
-  const FORMAT_NAMES = { tradovate: 'Tradovate', ninjatrader: 'NinjaTrader', fills: 'fill-by-fill', generic: 'one row per trade' };
+  const FORMAT_NAMES = { tradovate: 'Tradovate', tradingview: 'TradingView', ninjatrader: 'NinjaTrader', fills: 'fill-by-fill', generic: 'one row per trade' };
 
-  return { parseCSV, importTrades, exportTrades, normalizeDate, normalizeDirection, parseDateTime, FUTURES_POINT_VALUE, futuresRoot, FORMATS, FORMAT_NAMES };
+  return { parseCSV, importTrades, exportTrades, normalizeDate, normalizeDirection, parseDateTime, FUTURES_POINT_VALUE, futuresRoot, cleanSymbol, FORMATS, FORMAT_NAMES };
 });
