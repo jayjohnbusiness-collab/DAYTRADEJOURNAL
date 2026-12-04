@@ -4,6 +4,7 @@ A calm, minimalist day trading journal that runs entirely in the browser. Trades
 
 ## Features
 
+- **Get started**: on first visit, Today shows a four-step checklist (log or import a trade, set your loss limit and rules, plan your day, clear the sample trades). Steps tick themselves off, and the card can be hidden.
 - **Today**: today's P&L with the daily loss limit, plan for the day (max trades, allowed setups, rules checklist, bias), equity curve, key stats, coaching tip, weekly review card and recent trades.
 - **Prop account rules**: profit target, max drawdown (trailing, end-of-day or static, with an optional lock balance), consistency rule and minimum trading days. An evaluation card on Today shows progress and drawdown room, and the log form warns before a trade would break a rule.
 - **Size calculator** (`C`): risk in dollars or % of balance, entry and stop give whole contracts or shares, with daily-loss and drawdown room. "Log this trade" fills in a new trade.
@@ -17,7 +18,9 @@ A calm, minimalist day trading journal that runs entirely in the browser. Trades
 - **Liquid glass interface**: WebGL2 refraction adapted from [liquid-glass-studio](https://github.com/iyinchao/liquid-glass-studio) (MIT). It falls back to a frosted blur when WebGL2 is unavailable.
 - **Backgrounds**: patterns from [Pattern Craft](https://github.com/megh-bari/pattern-craft) (MIT), each with a light and a dark version: Ombre (default: a sky-blue-to-cream fade in light, a black-to-navy fade in dark), Chart paper, Dot matrix, Emerald glow, Paper, or the animated Ambient scene. Pick one in Settings → Background. The glass refracts the pattern.
 - **Keyboard shortcuts**: `W`/`S` (or ↑/↓) move through the sidebar menu, `A`/`D` (or ←/→) step through the current page (month, period, range or filter), `1`–`4` jump to a section, `N` logs a trade, `/` searches, `P` opens today's plan, `C` opens the size calculator, `I` imports, `T` switches light/dark, `,` opens Settings, `?` shows the full list in Settings. Single-key shortcuts can be turned off in Settings.
-- Light and dark themes and a phone layout.
+- **Backup reminder**: once you have 5 trades, Zenith reminds you to export a backup every 30 days or 50 trades (at most once a day). Settings → Your data shows the date of your last backup. After your first trade it also suggests installing the app, where the browser supports it.
+- Light and dark themes, a phone layout and a centred tab bar on tablets. Text sizes are in rem, so the browser's text size setting applies.
+- **Share preview**: Open Graph and Twitter tags with a 1200×630 image (`assets/img/og-image.png`). Some sites need an absolute image URL, so set `og:image` and `twitter:image` to the full address once the site is hosted.
 
 The previous dashboard-style layout is kept at `classic/`. It reads the same saved data.
 
@@ -25,8 +28,9 @@ The previous dashboard-style layout is kept at `classic/`. It reads the same sav
 
 The interface follows Apple's Liquid Glass guidance:
 
-- **Glass only on the functional layer.** The sidebar, tab bar, + button and side panels are glass. Content cards (Today's P&L, the weekly review) are solid surfaces.
+- **Glass navigation and key cards.** The sidebar, tab bar, + button and side panels are glass, and so are the Today cards (Net P&L, Evaluation, Weekly review). Lists, rows and forms stay solid, so text-heavy content stays easy to read.
 - **iOS 27 optics.** The renderer (`assets/js/glass.js`) uses the iOS 27 regular-material model and values from [liquid_glass_widgets](https://github.com/sdegenaar/liquid_glass_widgets) (MIT): a paraxial lens, a brightness-adaptive frost, a half-point rim hairline, two rim-light lobes, and a clear lens for the selected tab.
+- **Glass draws on demand.** The renderer redraws only when a glass shape, the tab lens, the theme or the background changes, so an idle page uses no GPU time (the animated Ambient background is the exception).
 - **Accessibility.** Text meets 4.5:1 contrast. Reduce Transparency, Increase Contrast and Reduce Motion are respected, and Settings has a "Reduce transparency" switch and a System / Light / Dark appearance choice.
 
 ## Claude Code skills
