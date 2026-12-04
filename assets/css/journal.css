@@ -459,6 +459,22 @@ svg.icon.tiny { width: 13px; height: 13px; margin-left: 6px; vertical-align: -2p
 .flag.warn { background: var(--warn); }
 .edited { font-size: 0.6875rem; color: var(--ink-3); border: 1px solid var(--line-strong); border-radius: 99px; padding: 0 6px; margin-left: 4px; }
 .hero.locked .hero-label { color: var(--warn); }
+/* Today: all-time P&L */
+.alltime { border-radius: 24px; padding: 24px 32px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 20px 40px; align-items: center; }
+.at-label { font-size: 0.9375rem; font-weight: 500; color: var(--ink-2); letter-spacing: 0; }
+.at-num { font-size: 2.75rem; line-height: 1; font-weight: 500; letter-spacing: -0.04em; margin-top: 12px; }
+.at-sub { color: var(--ink-2); margin: 10px 0 0; font-size: 0.8125rem; }
+.at-sub .link { font-weight: 500; margin-left: 6px; text-decoration: underline; text-underline-offset: 3px; }
+.at-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 24px; margin: 0; }
+.at-facts > div { border-left: 1px solid var(--line); padding-left: 14px; min-width: 0; }
+.at-facts dt { font-size: 0.8125rem; color: var(--ink-3); }
+.at-facts dd { margin: 4px 0 0; display: flex; flex-direction: column; gap: 2px; }
+.at-facts dd b { font-family: var(--font-num); font-variant-numeric: tabular-nums; font-weight: 500; font-size: 1.125rem; letter-spacing: -0.02em; white-space: nowrap; }
+.at-facts dd span { font-size: 0.8125rem; color: var(--ink-3); }
+@media (max-width: 640px) {
+  .alltime { grid-template-columns: 1fr; padding: 20px; border-radius: 22px; }
+  .at-num { font-size: 1.875rem; }
+}
 .hero-label svg { width: 16px; height: 16px; }
 .hero-sub .link { font-weight: 500; margin-left: 4px; text-decoration: underline; text-underline-offset: 3px; }
 .log-btn.locked { background: transparent; color: var(--warn); box-shadow: inset 0 0 0 1.5px var(--warn); }
