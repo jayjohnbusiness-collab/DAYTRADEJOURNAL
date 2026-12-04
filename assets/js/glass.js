@@ -306,11 +306,16 @@ window.ZGlass = (() => {
 
   const rects = new Float32Array(32), prms = new Float32Array(32);
   let start = performance.now(), last = start, sheetOpen = false;
+  // Render on demand: the scene + blur passes rerun only when the background
+  // changes (or every frame for the animated ambient scene); the composite
+  // reruns only when a glass shape, the tab lens or the theme changes.
+  let sceneDirty = true, drawDirty = true, lastSig = '';
+  const markDirty = () => { sceneDirty = true; drawDirty = true; };
   const pane = document.getElementById('pane');
 
   function frame(now) {
     requestAnimationFrame(frame);
-    if (document.hidden || document.documentElement.classList.contains('opaque-ui')) return;
+    if (document.hidden || document.documentElement.classList.contains('opaque-ui')) { markDirty(); return; }
     const dt = Math.min(0.033, (now - last) / 1000); last = now;
     const time = reduce.matches ? 12.0 : (now - start) / 1000;
     stepIndicator(dt);
@@ -331,7 +336,18 @@ window.ZGlass = (() => {
       n++;
     }
 
+    const animated = !patReady && !reduce.matches;
+    const q = (v) => Math.round(v * 20);
+    const sig = [n, ...Array.from(rects.subarray(0, n * 4), q), ...Array.from(prms.subarray(0, n * 4), q),
+      q(pr.left), q(pr.top), q(pr.right), q(pr.bottom), sheetOpen ? 1 : 0,
+      q(ind.x), q(ind.y), q(ind.w), q(ind.h), q(ind.stretch || 0), Math.round((ind.a || 0) * 500)].join(',');
+    if (!animated && !sceneDirty && !drawDirty && sig === lastSig) return;
+    lastSig = sig; drawDirty = false;
+    Glass.draws++;
+
     gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    if (animated || sceneDirty) {
+    sceneDirty = false;
     // 1) ambient scene
     gl.useProgram(P.bg.p); gl.bindFramebuffer(gl.FRAMEBUFFER, T.bg.fb); gl.viewport(0, 0, T.bg.w, T.bg.h);
     const u = P.bg.u;
@@ -353,6 +369,7 @@ window.ZGlass = (() => {
     };
     pass(T.bg, T.a, 1 / T.a.w, 0); pass(T.a, T.b, 0, 1 / T.b.h);
     pass(T.b, T.a, 1 / T.a.w, 0); pass(T.a, T.b, 0, 1 / T.b.h);
+    }
 
     // 3) composite glass
     gl.useProgram(P.main.p); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height);
@@ -381,6 +398,7 @@ window.ZGlass = (() => {
   let patReady = false;
   /** Use `img` as the scene (null = animated ambient scene). Returns false if the browser refuses the image. */
   function setPattern(img) {
+    markDirty();
     if (!img) { patReady = false; return true; }
     gl.bindTexture(gl.TEXTURE_2D, patTex);
     try {
@@ -395,12 +413,14 @@ window.ZGlass = (() => {
   }
 
   resize(); readTheme();
-  window.addEventListener('resize', resize);
+  window.addEventListener('resize', () => { resize(); markDirty(); });
   requestAnimationFrame(frame);
-  return {
+  const Glass = {
     ok: true,
-    refresh() { readTheme(); },
-    setSheet(open) { sheetOpen = open; },
+    draws: 0,   // frames actually rendered (for testing)
+    refresh() { readTheme(); markDirty(); },
+    setSheet(open) { sheetOpen = open; drawDirty = true; },
     setPattern,
   };
+  return Glass;
 })();

@@ -7,6 +7,18 @@
 <meta name="claude:viewport-fit-sides" content="cover">
 <meta name="description" content="Zenith Journal: a calm, minimalist day trading journal with plans, risk guard, calendar and insights. Your data stays in your browser.">
 <link rel="icon" href="assets/img/favicon.svg" type="image/svg+xml">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Zenith Journal">
+<meta property="og:title" content="Zenith Journal: a calm day trading journal">
+<meta property="og:description" content="Plan the day, respect your loss limit, and review what works. Your data stays on your device.">
+<meta property="og:image" content="assets/img/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Zenith Journal: a calm journal for day traders, with a sample Net P&amp;L today card.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Zenith Journal: a calm day trading journal">
+<meta name="twitter:description" content="Plan the day, respect your loss limit, and review what works. Your data stays on your device.">
+<meta name="twitter:image" content="assets/img/og-image.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap">
@@ -29,6 +41,7 @@
   <symbol id="i-cal" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></symbol>
   <symbol id="i-insights" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5.5 12.5 4 4 9-9"/></symbol>
   <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
   <symbol id="i-theme" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 0 0 16z" fill="currentColor"/></symbol>
@@ -39,6 +52,7 @@
   <symbol id="i-mark" viewBox="0 0 24 24"><path d="M4 17l5-6 4 3 7-8"/></symbol>
   <symbol id="i-image" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="m20 16-4.5-4.5L7 20"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></symbol>
+  <symbol id="i-install" viewBox="0 0 24 24"><rect x="6" y="2.5" width="12" height="19" rx="3"/><path d="M12 7v7M9 11l3 3 3-3M10.5 18.5h3"/></symbol>
   <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 20V9M7 14l5-5 5 5M5 4h14"/></symbol>
   <symbol id="i-keys" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h1M10.5 10h1M14.5 10h1M18 10h-.5M7 14h10"/></symbol>
   <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/></symbol>
@@ -46,7 +60,7 @@
 
 <div class="app" id="app">
   <aside class="rail" data-glass aria-label="Main navigation">
-    <div class="brand"><span class="brand-mark"><svg class="icon"><use href="#i-mark"/></svg></span>Zenith <small>journal</small></div>
+    <div class="brand"><img class="brand-mark" src="assets/img/favicon.svg" alt="" width="26" height="26">Zenith <small>journal</small></div>
     <button class="log-btn" id="rail-log" type="button" data-act="log"><span>Log trade</span><kbd>N</kbd></button>
     <nav class="nav" data-navgroup="rail">
       <span class="nav-pill" aria-hidden="true"></span>
@@ -61,7 +75,7 @@
       <div class="rail-tools">
         <button class="tool" type="button" data-act="theme" aria-label="Switch light or dark theme"><svg class="icon"><use href="#i-theme"/></svg></button>
         <button class="tool" type="button" data-act="settings" aria-label="Settings"><svg class="icon"><use href="#i-gear"/></svg></button>
-        <button class="tool install-btn" type="button" data-act="install" aria-label="Install Zenith as an app" title="Install as an app" hidden><svg class="icon"><use href="#i-down"/></svg></button>
+        <button class="tool install-btn" type="button" data-act="install" aria-label="Install Zenith as an app" title="Install as an app" hidden><svg class="icon"><use href="#i-install"/></svg></button>
       </div>
     </div>
   </aside>
@@ -82,6 +96,17 @@
             <button class="tool" type="button" data-act="settings" aria-label="Settings"><svg class="icon"><use href="#i-gear"/></svg></button>
           </div>
         </div>
+
+        <section class="welcome" id="welcome" data-glass data-clip hidden aria-labelledby="w-title">
+          <div class="welcome-head">
+            <div>
+              <h2 id="w-title">Get started</h2>
+              <p class="welcome-sub">Your journal stays in this browser: no account, nothing uploaded. <span id="w-count"></span></p>
+            </div>
+            <button class="tool" type="button" data-act="hide-welcome" aria-label="Hide Get started" title="Hide"><svg class="icon"><use href="#i-close"/></svg></button>
+          </div>
+          <ol class="steps" id="w-steps"></ol>
+        </section>
 
         <div class="hero" id="hero" data-glass data-clip>
           <div>
@@ -117,7 +142,7 @@
         <div class="tip"><span class="dot" aria-hidden="true"></span><p id="today-tip"></p></div>
 
         <a class="review" href="#insights" data-glass data-clip>
-          <div><h3>Weekly review</h3><p id="review-sub"></p></div>
+          <div><h2>Weekly review</h2><p id="review-sub"></p></div>
           <span class="review-go"><span class="pill" id="review-pill">In progress</span><span class="go">Open <svg class="icon"><use href="#i-arrow"/></svg></span></span>
         </a>
 
@@ -172,7 +197,7 @@
           </div>
         </div>
         <div class="cal" id="cal"></div>
-        <p class="muted small">Click any day to see its trades and write that day's journal entry. A dot marks days with an entry.</p>
+        <div id="cal-hint"></div>
       </section>
 
       <!-- INSIGHTS -->
@@ -217,7 +242,7 @@
 </div>
 
 <div class="scrim" id="scrim" aria-hidden="true"></div>
-<aside class="sheet" id="sheet" data-glass data-sheet role="dialog" aria-modal="true" aria-labelledby="sheet-title" aria-hidden="true">
+<aside class="sheet" id="sheet" tabindex="-1" data-glass data-sheet role="dialog" aria-modal="true" aria-labelledby="sheet-title" aria-hidden="true">
   <div class="sheet-h"><h2 id="sheet-title"></h2><button class="tool" type="button" data-act="close" aria-label="Close"><svg class="icon"><use href="#i-close"/></svg></button></div>
   <div class="sheet-b" id="sheet-body"></div>
   <div class="sheet-f" id="sheet-foot"></div>

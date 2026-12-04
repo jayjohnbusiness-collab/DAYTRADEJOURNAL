@@ -165,8 +165,18 @@
     </svg>`;
   }
 
-  function divRows(rows, label) {
-    if (!rows.length) return '<p class="muted small">Nothing to show for this period.</p>';
+  /** Empty state: a sentence saying why it's empty and buttons for the next step. btns: [[act, label, tone], ...] */
+  function emptyCta(msg, btns = []) {
+    return `<div class="empty-cta"><p>${msg}</p>${btns.length ? `<div class="empty-btns">${btns.map(([act, label, tone]) => `<button class="btn ${tone || ''}" type="button" data-act="${act}">${label}</button>`).join('')}</div>` : ''}</div>`;
+  }
+  /** Insights with no trades in the selected period. */
+  function noTradesCta() {
+    const when = S.period === 7 ? 'this week' : S.period === 30 ? 'in the last 30 days' : 'yet';
+    const second = S.trades.length && S.period ? ['ins-all', 'Show all time'] : ['import', 'Import CSV'];
+    return emptyCta(`No trades ${when}.`, [['log', 'Log trade', 'primary'], second]);
+  }
+  function divRows(rows, label, empty) {
+    if (!rows.length) return empty || '<p class="muted small">No trades in this period.</p>';
     const max = Math.max(1, ...rows.map((r) => Math.abs(r.net)));
     return rows.map((r) => `<div class="drow"><span class="lab">${esc(label(r))}<small>${r.count}</small></span><span class="dtrack"><span class="dbar ${r.net < 0 ? 'neg' : 'pos'}" style="--w:${((Math.abs(r.net) / max) * 50).toFixed(1)}%"></span></span><span class="val num ${cls(r.net)}">${short(r.net)}</span></div>`).join('');
   }
@@ -312,7 +322,7 @@
     const days = [...byDay].slice(0, S.dayLimit);
     $('#days').innerHTML = days.length ? days.map(([d, items]) => {
       const n = r2(items.reduce((a, t) => a + t.pnl, 0));
-      return `<div class="day"><div class="day-h"><h3><button type="button" class="link" data-day="${d}">${esc(fmtDay(d))}</button></h3><span>${plural(items.length, 'trade')} · <span class="num ${cls(n)}">${money(n)}</span></span></div><div class="rows">${items.map((t) => tradeRow(t)).join('')}</div></div>`;
+      return `<div class="day"><div class="day-h"><h2><button type="button" class="link" data-day="${d}">${esc(fmtDay(d))}</button></h2><span>${plural(items.length, 'trade')} · <span class="num ${cls(n)}">${money(n)}</span></span></div><div class="rows">${items.map((t) => tradeRow(t)).join('')}</div></div>`;
     }).join('') : `<p class="empty">${S.trades.length ? 'No trades match. Clear the search or filters.' : 'Your journal is empty. Log a trade or import a CSV from your broker.'}</p>`;
     $('#more-days').hidden = byDay.size <= S.dayLimit;
   }
@@ -340,7 +350,7 @@
         let style = '';
         if (info) {
           wn += info.net; wc += info.count;
-          const a = (6 + 22 * Math.min(1, Math.abs(info.net) / max)).toFixed(0);
+          const a = (5 + 13 * Math.min(1, Math.abs(info.net) / max)).toFixed(0);
           style = `background: color-mix(in srgb, var(${info.net >= 0 ? '--gain' : '--loss'}) ${a}%, transparent)`;
         }
         html += `<button type="button" class="cell${info ? ' has' : ''}${d.getMonth() !== mo ? ' out' : ''}${k === today ? ' today' : ''}" data-day="${k}" style="${style}" aria-label="${esc(fmtDay(k, { weekday: 'long', month: 'long', day: 'numeric' }))}${info ? `, ${money(info.net)}, ${plural(info.count, 'trade')}` : ''}${note ? ', has journal entry' : ''}">
@@ -349,6 +359,12 @@
       html += `<div class="wk"><span>Week ${w + 1}</span><b class="${cls(wn)}">${wc ? short(r2(wn)) : '—'}</b></div>`;
     }
     $('#cal').innerHTML = html;
+    const monthName = m.toLocaleDateString('en-US', { month: 'long' });
+    const latest = S.trades.reduce((a, t) => (t.date > a ? t.date : a), '');
+    $('#cal-hint').innerHTML = md.length
+      ? '<p class="muted small">Click any day to see its trades and write that day\'s journal entry. A dot marks days with an entry.</p>'
+      : emptyCta(`No trades in ${monthName}.`, [['log', 'Log trade', 'primary'],
+        latest && !latest.startsWith(prefix) ? ['cal-latest', `Go to ${new Date(latest + 'T12:00').toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}`] : ['import', 'Import CSV']]);
   }
 
   // ---------------------------------------------------------------- insights
@@ -358,7 +374,8 @@
     $('#ins-title').textContent = S.period === 7 ? `Weekly review · week of ${fmtDay(weekStart(), { month: 'short', day: 'numeric' })}` : S.period === 30 ? 'Last 30 days' : 'All time';
     renderReviewForm();
     const planRows = M.groupBy(list.filter((t) => t.planStatus), (t) => t.planStatus, ['followed', 'broke']).filter((r) => r.count);
-    $('#ins-plan').innerHTML = divRows(planRows, (r) => (r.key === 'followed' ? 'Followed plan' : 'Broke plan'));
+    $('#ins-plan').innerHTML = divRows(planRows, (r) => (r.key === 'followed' ? 'Followed plan' : 'Broke plan'),
+      list.length ? emptyCta('No trades in this period were logged against a plan.', [['plan', 'Plan today']]) : null);
     const broke = planRows.find((r) => r.key === 'broke'), kept = planRows.find((r) => r.key === 'followed');
     $('#ins-plan-lede').innerHTML = planRows.length
       ? `${kept ? `Following your plan: <b class="num ${cls(kept.net)}">${short(kept.net)}</b>.` : ''}${broke ? ` Breaking it: <b class="num ${cls(broke.net)}">${short(broke.net)}</b>.` : ''}`
@@ -369,7 +386,7 @@
       ['Profit factor', pf(s.profitFactor), `avg ${fR(s.avgR)}`],
       ['Max drawdown', `<span class="${s.drawdown.amount ? 'loss' : ''}">${s.drawdown.amount ? '−' : ''}${short(s.drawdown.amount).replace('+', '')}</span>`, 'peak to trough'],
     ].map(([l, v, e]) => `<div class="stat"><span>${l}</span><b>${v}</b><em>${e}</em></div>`).join('');
-    $('#ins-takeaways').innerHTML = takeaways(list).map((t) => `<li>${esc(t)}</li>`).join('');
+    $('#ins-takeaways').innerHTML = list.length ? takeaways(list).map((t) => `<li>${esc(t)}</li>`).join('') : `<li class="cta-li">${noTradesCta()}</li>`;
 
     const setups = M.groupBy(list, (t) => t.setup);
     $('#ins-setups').innerHTML = divRows(setups, (r) => r.key);
@@ -381,7 +398,8 @@
     $('#ins-hour-lede').innerHTML = hours.length ? `Before 11am: <b class="num ${cls(am)}">${short(am)}</b>. After: <b class="num ${cls(pm)}">${short(pm)}</b>.` : '';
 
     const moods = M.groupBy(list, (t) => t.emotion, [...MOODS, ...new Set(list.map((t) => t.emotion).filter((e) => !MOODS.includes(e)))]).filter((r) => r.count);
-    $('#ins-moods').innerHTML = divRows(moods, (r) => r.key);
+    $('#ins-moods').innerHTML = divRows(moods, (r) => r.key,
+      list.length ? emptyCta('Pick a mindset when you log a trade to see what each one costs.') : null);
     const bad = r2(moods.filter((r) => BAD.includes(r.key)).reduce((a, r) => a + r.net, 0));
     $('#ins-mood-lede').innerHTML = moods.length ? (bad < 0 ? `Emotional trades cost <b class="num loss">${short(bad)}</b>.` : 'No measurable cost from emotional trades in this period.') : '';
 
@@ -398,8 +416,9 @@
     $('#ins-sym-lede').innerHTML = syms.length ? `Best: <b>${esc(syms[0].key)}</b>. Worst: <b>${esc(syms[syms.length - 1].key)}</b>.` : '';
 
     const mis = M.groupBy(list, (t) => t.mistakes || []).sort((a, b) => a.net - b.net);
-    $('#ins-mis').innerHTML = divRows(mis, (r) => r.key);
-    $('#ins-mis-lede').innerHTML = mis.length ? `<b>${esc(mis[0].key)}</b> is your most expensive habit.` : 'No mistake tags in this period.';
+    $('#ins-mis').innerHTML = divRows(mis, (r) => r.key,
+      list.length ? emptyCta('No mistakes tagged in this period. Tag them when you log or edit a trade.') : null);
+    $('#ins-mis-lede').innerHTML = mis.length ? `<b>${esc(mis[0].key)}</b> is your most expensive habit.` : '';
   }
 
   // ---------------------------------------------------------------- plan, lockout, weekly review
@@ -541,7 +560,12 @@
     // Snapshot after the opener finishes filling the form (it sets defaults synchronously).
     sheetSnapshot = null;
     setTimeout(() => { sheetSnapshot = sheetState(); }, 0);
-    setTimeout(() => { const f = $('#sheet-body [autofocus]') || $('#sheet [data-act="close"]'); if (f) f.focus(); }, 60);
+    // Focus goes into the panel. Without a field to type in, mouse and shortcut users get the
+    // panel itself (no ring on the close button); Tab users land on the close button.
+    setTimeout(() => {
+      const f = $('#sheet-body [autofocus]') || (inputMode === 'keyboard' ? $('#sheet [data-act="close"]') : $('#sheet'));
+      if (f) f.focus({ preventScroll: true });
+    }, 60);
   }
 
   /** What the person has entered in the panel: field values plus toggled chips. */
@@ -604,8 +628,71 @@
     return `${n > 0 ? '+' : n < 0 ? '−' : ''}$${body}`;
   }
   /** Show the sample-data notice while any sample trades remain. */
+  /**
+   * First-visit checklist on Today. It replaces the bare sample-trade notice
+   * there, ticks itself off as the person uses the app, and disappears when
+   * every step is done or they hide it. Other pages keep the short notice.
+   */
+  function onboardSteps() {
+    const hasSamples = S.trades.some((t) => String(t.id).startsWith('demo-'));
+    const ob = S.settings.onboard || {};
+    return [
+      { done: S.trades.some((t) => !String(t.id).startsWith('demo-')), title: 'Log your first trade', sub: 'Or bring in your history from a broker CSV.',
+        btns: [['log', 'Log trade', 'primary', 'N'], ['import', 'Import CSV', '', 'I']] },
+      { done: !!ob.rules, title: 'Set your loss limit and rules', sub: 'Daily loss limit, risk per trade and prop firm rules.', btns: [['settings', 'Open Settings', '', ',']] },
+      { done: Object.keys(S.plans).length > 0, title: 'Plan your day', sub: 'Max trades, the setups you allow and a rules checklist.', btns: [['plan', 'Plan today', '', 'P']] },
+      { done: !hasSamples, title: 'Clear the sample trades', sub: 'They show how the journal works. Remove them when you are ready.', btns: [['remove-samples', 'Remove samples', '', '']] },
+    ];
+  }
+  const realTrades = () => S.trades.filter((t) => !String(t.id).startsWith('demo-'));
+
+  /**
+   * Everything lives in this browser, so remind people to export a backup:
+   * once they have 5+ real trades, when 30 days or 50 trades have passed since
+   * the last backup (or since their first trade). At most one reminder a day.
+   */
+  function backupDue() {
+    const real = realTrades();
+    if (real.length < 5) return null;
+    const last = S.settings.backup;
+    const fresh = last ? real.length - last.count : real.length;
+    const from = last ? last.at : real.reduce((a, t) => (t.date < a ? t.date : a), todayStr());
+    const days = Math.round((pdate(todayStr()) - pdate(from)) / 864e5);
+    if (fresh <= 0 || (days < 30 && fresh < 50)) return null;
+    return { fresh, days, never: !last };
+  }
+  function maybeRemindBackup() {
+    const due = backupDue();
+    if (!due || S.settings.backupNudged === todayStr()) return;
+    S.settings.backupNudged = todayStr(); persistSettings();
+    const msg = due.never
+      ? `Your journal lives only in this browser. Export a backup of your ${plural(due.fresh, 'trade')}.`
+      : `${plural(due.fresh, 'trade')} since your last backup, ${due.days} days ago.`;
+    setTimeout(() => toast(msg, null, { label: 'Export backup', run: () => actions.backup() }), 1600);
+  }
+  function backupStatus() {
+    const last = S.settings.backup;
+    if (!last) return 'No backup yet.';
+    return `Last backup: ${fmtDay(last.at, { month: 'short', day: 'numeric', year: 'numeric' })}${realTrades().length > last.count ? ` · ${plural(realTrades().length - last.count, 'trade')} since` : ''}.`;
+  }
+
   function renderSampleNote() {
-    $('#sample-note').hidden = !S.trades.some((t) => String(t.id).startsWith('demo-'));
+    const hasSamples = S.trades.some((t) => String(t.id).startsWith('demo-'));
+    const steps = onboardSteps();
+    const left = steps.filter((s) => !s.done).length;
+    const showWelcome = !(S.settings.onboard || {}).hidden && left > 0;
+    const w = $('#welcome');
+    w.hidden = !showWelcome;
+    if (showWelcome) {
+      $('#w-count').textContent = `${steps.length - left} of ${steps.length} done.`;
+      $('#w-steps').innerHTML = steps.map((s) => `<li class="${s.done ? 'done' : ''}">
+        <span class="step-mark" aria-hidden="true">${s.done ? '<svg class="icon"><use href="#i-check"/></svg>' : ''}</span>
+        <div class="step-text"><b>${s.title}</b><span>${s.done ? 'Done' : s.sub}</span></div>
+        ${s.done ? '' : `<div class="step-btns">${s.btns.map(([act, label, tone, key]) => `<button class="btn ${tone}" type="button" data-act="${act}"${key ? ` aria-keyshortcuts="${key === ',' ? 'Comma' : key}"` : ''}>${label}</button>`).join('')}</div>`}
+      </li>`).join('');
+    }
+    // The short notice stays for the other pages, and on Today once the checklist is hidden.
+    $('#sample-note').hidden = !hasSamples || (showWelcome && S.view === 'today');
   }
 
   function download(name, content, type) {
@@ -1047,7 +1134,12 @@
       if (!persistTrades()) { S.trades = prev; return; }
       toast('Saved without the screenshot because browser storage is full.', 'warn');
     } else {
-      toast(`${existing ? 'Updated' : 'Saved'} ${sym} ${sideLabel(form.side).toLowerCase()} · ${money(net)}`);
+      const firstReal = !existing && realTrades().length === 1;
+      if (firstReal && installPrompt && !isStandalone()) {
+        toast(`Saved your first trade. Install Zenith to open it from your ${matchMedia('(pointer: coarse)').matches ? 'home screen' : 'dock'}, even offline.`, null, { label: 'Install', run: installApp });
+      } else {
+        toast(`${existing ? 'Updated' : 'Saved'} ${sym} ${sideLabel(form.side).toLowerCase()} · ${money(net)}`);
+      }
     }
     if (!S.settings.strategies.includes(setup) && setup !== 'Unspecified') { S.settings.strategies = [...S.settings.strategies, setup]; persistSettings(); }
     S.prefs[sym] = { units: base.units, setup, asset: form.asset, multiplier: base.multiplier };
@@ -1130,7 +1222,7 @@
       <div class="f" id="st-app"><span class="lbl">App</span><div class="app-row" id="app-row">${appRowHtml()}</div></div>
       <div class="rule"></div>
       <div class="f"><span class="lbl">Your data</span>
-        <p class="muted small">Everything is stored in this browser only. Export a backup regularly.</p>
+        <p class="muted small">Everything is stored in this browser only. Export a backup regularly. <span id="st-backup">${backupStatus()}</span></p>
         <div class="btn-row">
           <button class="btn" type="button" data-act="backup">Export backup</button>
           <button class="btn" type="button" data-act="restore">Restore backup</button>
@@ -1172,6 +1264,7 @@
     };
     s.riskPerTrade = optNum('#st-risk') || 250;
     s.riskPct = optNum('#st-riskpct') || 0.5;
+    s.onboard = { ...(s.onboard || {}), rules: true };
     document.documentElement.classList.toggle('no-shortcuts', !s.shortcuts);
     applyOpaque();
     persistSettings(); closeSheet(); render(); toast('Settings saved');
@@ -1362,6 +1455,11 @@
     },
     zoom: (el) => el.classList.toggle('zoomed'),
     'remove-shot': () => { form.shot = null; $('#lf-thumb').hidden = true; $('#lf-shot').value = ''; $('#lf-shot-name').textContent = 'Drop, paste or choose an image'; },
+    'cal-latest': () => {
+      const latest = S.trades.reduce((a, t) => (t.date > a ? t.date : a), '');
+      if (latest) { const [yy, mm] = latest.split('-').map(Number); S.cal = new Date(yy, mm - 1, 1); renderCalendar(); }
+    },
+    'ins-all': () => { const b = $('[data-period="0"]'); if (b) b.click(); },
     'cal-prev': () => { S.cal = new Date(S.cal.getFullYear(), S.cal.getMonth() - 1, 1); renderCalendar(); },
     'cal-next': () => { S.cal = new Date(S.cal.getFullYear(), S.cal.getMonth() + 1, 1); renderCalendar(); },
     'save-day': (el) => {
@@ -1389,6 +1487,10 @@
       const open = $('#more-filters').classList.toggle('open');
       el.setAttribute('aria-expanded', open);
     },
+    'hide-welcome': () => {
+      S.settings.onboard = { ...(S.settings.onboard || {}), hidden: true }; persistSettings(); renderSampleNote();
+      toast('Get started hidden', null, { label: 'Undo', run: () => { S.settings.onboard.hidden = false; persistSettings(); renderSampleNote(); } });
+    },
     'remove-samples': () => {
       const before = S.trades;
       const kept = S.trades.filter((t) => !String(t.id).startsWith('demo-'));
@@ -1398,7 +1500,12 @@
     },
     'add-setup': () => addTag('strategies', '#st-new-setup'),
     'add-mistake': () => addTag('mistakeTags', '#st-new-mistake'),
-    backup: () => { download(`zenith-backup-${todayStr()}.json`, backupText(), 'application/json'); toast('Backup downloaded'); },
+    backup: () => {
+      download(`zenith-backup-${todayStr()}.json`, backupText(), 'application/json');
+      S.settings.backup = { at: todayStr(), count: realTrades().length }; persistSettings();
+      const st = $('#st-backup'); if (st) st.textContent = backupStatus();
+      toast('Backup downloaded');
+    },
     restore: () => $('#backup-input').click(),
     demo: () => confirmInSheet('Add sample trades from the last 6 weeks?', 'Add samples', () => {
       const demo = Store.generateDemoTrades().filter((d) => !S.trades.some((t) => t.id === d.id));
@@ -1467,6 +1574,9 @@
   });
 
   // ---------------------------------------------------------------- keyboard shortcuts
+  let inputMode = 'pointer';
+  document.addEventListener('pointerdown', () => { inputMode = 'pointer'; }, true);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Tab') inputMode = 'keyboard'; }, true);
   const SHORTCUTS = [
     ['Move around', [
       [['W', '↑'], 'Previous section in the menu'],
@@ -1510,7 +1620,11 @@
     if (!btns.length) return;
     const i = btns.findIndex((b) => b.getAttribute('aria-pressed') === 'true');
     const next = btns[Math.max(0, Math.min(btns.length - 1, (i < 0 ? 0 : i) + dir))];
-    if (next && next !== btns[i]) next.click();
+    if (next && next !== btns[i]) {
+      const hadFocus = btns.includes(document.activeElement);
+      next.click();
+      if (hadFocus && inputMode === 'keyboard') next.focus({ preventScroll: true });
+    }
   }
   function stepPage(dir) {
     if (S.view === 'calendar') actions[dir < 0 ? 'cal-prev' : 'cal-next']();
@@ -1520,7 +1634,12 @@
   }
   function goSection(i) {
     const v = VIEWS[(i + VIEWS.length) % VIEWS.length];
+    const group = document.activeElement && document.activeElement.closest && document.activeElement.closest('[data-navgroup]');
     if (location.hash !== `#${v}`) location.hash = v; else setView(v);
+    if (group && inputMode === 'keyboard') {
+      const target = group.querySelector(`[data-nav="${v}"]`);
+      if (target) target.focus({ preventScroll: true });
+    }
     document.documentElement.classList.add('kbd-active');
     clearTimeout(goSection.t); goSection.t = setTimeout(() => document.documentElement.classList.remove('kbd-active'), 1200);
   }
@@ -1539,7 +1658,7 @@
     };
     // Arrow keys keep their normal job on buttons and links (and scroll when nothing is focused).
     const arrowsFree = !el || el === document.body || el.closest('.nav, .tabbar');
-    if (always[k] && (k === '?' || arrowsFree)) { e.preventDefault(); always[k](); return; }
+    if (always[k] && (k === '?' || arrowsFree)) { e.preventDefault(); releaseClickFocus(); always[k](); return; }
     if (!shortcutsOn()) return;
     const single = {
       w: () => goSection(here - 1), s: () => goSection(here + 1),
@@ -1554,7 +1673,18 @@
       ',': () => showSettings(),
     };
     const fn = single[k.toLowerCase()];
-    if (fn) { e.preventDefault(); fn(); }
+    if (fn) { e.preventDefault(); releaseClickFocus(); fn(); }
+  }
+
+  /**
+   * Shortcuts move the selection, not focus. If focus is still sitting on a
+   * control the person clicked with the mouse, release it: otherwise the first
+   * key press makes the browser draw a focus ring on that stale control.
+   * Keyboard (Tab) users keep focus, and goSection/stepSeg move it along.
+   */
+  function releaseClickFocus() {
+    const a = document.activeElement;
+    if (inputMode === 'pointer' && a && a !== document.body && !/INPUT|TEXTAREA|SELECT/.test(a.tagName)) a.blur();
   }
   document.addEventListener('paste', (e) => {
     if (S.sheet !== 'log') return;
@@ -1661,6 +1791,7 @@
     S.trades = S.trades.map((t) => ({ mistakes: [], notes: '', fees: 0, multiplier: 1, ...t }));
     setView(location.hash.slice(1) || 'today');
     handleLaunchAction();
+    maybeRemindBackup();
   }
 
   init();
