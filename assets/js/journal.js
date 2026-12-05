@@ -990,6 +990,8 @@
 
   async function drawShareCard(canvas, kind, o) {
     const L = SHARE_LOOKS[o.look] || SHARE_LOOKS.sky;
+    // 'card' exports only the card, so Instagram stories can scale it over their own background
+    const cardOnly = o.size === 'card';
     const story = o.size !== 'post';
     const W = 1080, H = story ? 1920 : 1350;
     canvas.width = W; canvas.height = H;
@@ -998,9 +1000,11 @@
     const img = d && o.curve && d.shot && o.shot ? await loadImg(d.shot) : null;
     const icon = d ? await loadImg(ICON_URL) : null;
     // background
-    const g = ctx.createLinearGradient(W * 0.4, 0, W * 0.6, H);
-    L.bg.forEach((c, i) => g.addColorStop(i / (L.bg.length - 1), c));
-    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    if (!cardOnly) {
+      const g = ctx.createLinearGradient(W * 0.4, 0, W * 0.6, H);
+      L.bg.forEach((c, i) => g.addColorStop(i / (L.bg.length - 1), c));
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    }
     if (!d) return null;
     const tone = (n) => (n > 0 ? L.gain : n < 0 ? L.loss : L.ink);
     // a card floated in the safe area (clear of a story's header and reply bar)
@@ -1120,6 +1124,15 @@
     const natural = blocks.reduce((a, b) => a + b.h + b.gap, 0);
     const avail = H - top - bottom;
     const boxH = natural + pad * 2;
+    if (cardOnly) {
+      // the canvas is just the card: rounded corners stay transparent
+      canvas.width = cw; canvas.height = Math.ceil(boxH);
+      ctx.fillStyle = L.card; rrect(ctx, 0, 0, cw, boxH, 72); ctx.fill();
+      if (o.look !== 'night') { ctx.strokeStyle = 'rgba(15,35,55,.07)'; ctx.lineWidth = 2; rrect(ctx, 1, 1, cw - 2, boxH - 2, 71); ctx.stroke(); }
+      let y = pad;
+      blocks.forEach((b) => { y += b.gap; b.draw(pad, y, b.h); y += b.h; });
+      return d;
+    }
     const scale = Math.min(1, avail / boxH);
     const cy = top + (avail - boxH * scale) / 2.1;
     ctx.save();
@@ -1153,7 +1166,7 @@
           ${seg('kind', 'Card', [['day', (share.date || (todayTrades().length ? todayStr() : lastTradeDay() || todayStr())) === todayStr() ? 'Today' : 'Day'], ['all', 'All time'], ['trade', 'Trade']])}
           ${seg('amt', 'Amounts', [['usd', 'Dollars'], ['pct', 'Percent'], ['r', 'R']])}
           ${seg('look', 'Look', [['sky', 'Sky'], ['night', 'Night'], ['paper', 'Paper']])}
-          ${seg('size', 'Size', [['story', 'Story 9:16'], ['post', 'Post 4:5']])}
+          ${seg('size', 'Size', [['story', 'Story 9:16'], ['post', 'Post 4:5'], ['card', 'Card only']])}
           <div class="f"><span class="lbl">Show</span><div class="sh-chks">
             ${chk('curve', 'Curve or chart')}${chk('stats', 'Stats')}${chk('acct', 'Account name')}${chk('note', 'Trade note', 'sh-note-w')}
           </div></div>
@@ -1186,6 +1199,7 @@
     if (seq !== shareSeq || !c.isConnected) return;
     c.width = off.width; c.height = off.height; c.getContext('2d').drawImage(off, 0, 0);
     c.classList.toggle('post', o.size === 'post');
+    c.classList.toggle('card-only', o.size === 'card');
     c.setAttribute('aria-label', d ? `Share card: ${d.label}, ${d.big}, ${d.when}` : 'Share card');
     share.name = `zenith-${d ? d.name : 'card'}.png`;
     persistSettings();
