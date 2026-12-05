@@ -782,6 +782,333 @@
         latest && !latest.startsWith(prefix) ? ['cal-latest', `Go to ${new Date(latest + 'T12:00').toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}`] : ['import', 'Import CSV']]);
   }
 
+  // ---------------------------------------------------------------- share cards (image for Instagram, X, Messages)
+  /*
+   * The card is drawn on a canvas at 1080 px wide (story 1080×1920, post 1080×1350). The preview in the
+   * sheet is that same canvas, so what you see is the exact image. Nothing is uploaded; the PNG is made here.
+   */
+  const SHARE_DEFAULTS = { kind: 'day', amt: 'usd', look: 'sky', size: 'story', curve: true, stats: true, acct: false, note: true, shot: true, handle: '' };
+  const SHARE_LOOKS = {
+    sky: { bg: ['#bfe3f5', '#e3f1ec', '#f7efd9'], card: '#ffffff', ink: '#0e1316', gain: '#08704a', loss: '#b52f3d', av: '#111417', avInk: '#ffffff', shadow: 'rgba(15,35,55,.30)', line: 'rgba(127,140,150,.26)' },
+    night: { bg: ['#05070a', '#0c1830', '#14284a'], card: '#121821', ink: '#eef2f5', gain: '#3dd68c', loss: '#ff6b72', av: '#eef2f5', avInk: '#121821', shadow: 'rgba(0,0,0,.65)', line: 'rgba(160,175,190,.22)' },
+    paper: { bg: ['#fbfbf8', '#fbfbf8', '#f4f3ee'], card: '#ffffff', ink: '#0e1316', gain: '#08704a', loss: '#b52f3d', av: '#111417', avInk: '#ffffff', shadow: 'rgba(0,0,0,.16)', line: 'rgba(127,140,150,.26)' },
+  };
+  const shareOpts = () => ({ ...SHARE_DEFAULTS, ...(S.settings.share || {}) });
+  const share = { trade: null, date: null, canvas: null };
+
+  /** The starting balance that % amounts are measured against: the account, or every account added up. */
+  const shareBase = () => (allMode() ? accounts().reduce((x, a) => x + M.num(a.startingBalance), 0) : M.num(S.settings.startingBalance));
+  const sumR = (list) => { const w = list.filter((t) => Number.isFinite(t.rMultiple)); return w.length ? w.reduce((a, t) => a + t.rMultiple, 0) : null; };
+  const lastTradeDay = () => S.trades.reduce((a, t) => (t.date > a ? t.date : a), '');
+
+  /** Everything a card shows, in plain numbers, for one of the three kinds. */
+  function shareData(kind, o) {
+    const base = shareBase();
+    const fmtPct = (n) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${base > 0 ? Math.abs((n / base) * 100).toFixed(2) : '0.00'}%`;
+    const fmtR = (r) => `${r > 0 ? '+' : r < 0 ? '−' : ''}${Math.abs(r).toFixed(1)}R`;
+    const canR = (r) => o.amt === 'r' && Number.isFinite(r);
+    const amount = (n, r) => (canR(r) ? fmtR(r) : o.amt === 'pct' || (o.amt === 'r' && base > 0) ? fmtPct(n) : money(n));
+    const small = (n, r) => (o.amt === 'usd' ? short(n) : amount(n, r));
+    const acct = allMode() ? 'All accounts' : S.settings.accountName;
+    if (kind === 'trade') {
+      const t = share.trade || sorted(S.trades).slice(-1)[0];
+      if (!t) return null;
+      const g = gradeOf(t);
+      const chips = [g ? { text: `Grade ${g.grade}`, tone: g.grade === 'A' ? 'gain' : '' } : null,
+        t.planStatus ? { text: t.planStatus === 'broke' ? 'Broke plan' : 'Followed plan', tone: t.planStatus === 'broke' ? 'loss' : '' } : null,
+        t.emotion && !['FOMO', 'Anxious', 'Revenge'].includes(t.emotion) ? { text: t.emotion } : null].filter(Boolean);
+      const sub = [o.amt !== 'r' && Number.isFinite(t.rMultiple) ? fmtR(t.rMultiple) : '', t.setup || '', Number.isFinite(t.holdMinutes) ? `${t.holdMinutes} min` : ''].filter(Boolean).join(' · ');
+      return {
+        when: fmtDay(t.date, { month: 'short', day: 'numeric', year: 'numeric' }), acct,
+        label: `${t.ticker} · ${sideLabel(t.direction)} · ${plural(M.num(t.units), t.assetClass === 'FUTURES' ? 'contract' : t.assetClass === 'OPTIONS' ? 'contract' : 'share')}`,
+        big: amount(t.pnl, t.rMultiple), tone: t.pnl, sub,
+        row: [`Entry ${M.num(t.entry).toFixed(2)}`, `Exit ${M.num(t.exit).toFixed(2)}`],
+        shot: t.screenshot || null, chips, note: (t.notes || '').trim(),
+        rUsed: canR(t.rMultiple), name: `${t.ticker}-${t.date}`,
+      };
+    }
+    if (kind === 'all') {
+      const list = sorted(S.trades);
+      const s = summary(list);
+      const days = Object.values(M.dailyPnl(list));
+      const best = days.length ? Math.max(...days.map((d) => d.net)) : 0;
+      const pts = [0]; let c = 0; list.forEach((t) => { c += t.pnl; pts.push(r2(c)); });
+      const r = sumR(list);
+      return {
+        when: list.length ? `Since ${fmtDay(list[0].date, { month: 'short', day: 'numeric', year: 'numeric' })}` : 'All time', acct,
+        label: 'All-time P&L', big: amount(s.net, r), tone: s.net,
+        sub: `${plural(s.count, 'trade')}${list.length ? ` over ${plural(days.length, 'trading day')}` : ''}`,
+        curve: pts.length > 2 ? pts : null,
+        stats: [['Win rate', `${s.winRate.toFixed(0)}%`], ['Profit factor', s.profitFactor === Infinity ? '∞' : s.profitFactor.toFixed(2)], ['Best day', small(best, null)]],
+        rUsed: canR(r), name: 'all-time',
+      };
+    }
+    const d = share.date || (todayTrades().length ? todayStr() : lastTradeDay() || todayStr());
+    const list = sorted(S.trades.filter((t) => t.date === d));
+    const s = summary(list);
+    const r = sumR(list);
+    const pts = [0]; let c = 0; list.forEach((t) => { c += t.pnl; pts.push(r2(c)); });
+    const bestT = list.length ? list.reduce((a, t) => (t.pnl > a.pnl ? t : a)) : null;
+    const broke = list.filter((t) => t.planStatus === 'broke').length;
+    const planned = !!S.plans[d] || list.some((t) => t.planStatus === 'followed');
+    const gr = { A: 0, B: 0, C: 0 }; list.forEach((t) => { const g = gradeOf(t); if (g) gr[g.grade]++; });
+    const top = GRADES.slice().sort((a, b) => gr[b] - gr[a])[0];
+    const limit = M.num(S.settings.dailyLossLimit);
+    const chips = [];
+    if (gr[top]) chips.push({ text: gr[top] === list.length ? `All ${top} trades` : `Mostly ${top} trades`, tone: top === 'A' ? 'gain' : '' });
+    if (limit > 0) chips.push(s.net <= -limit ? { text: 'Loss limit hit', tone: 'loss' } : { text: 'Under loss limit' });
+    if (d === todayStr()) { const st = streaksNow(); if (st.plan.current > 1) chips.push({ text: `Plan streak ${st.plan.current}` }); }
+    return {
+      when: fmtDay(d, { weekday: 'short', month: 'short', day: 'numeric' }), acct,
+      label: d === todayStr() ? 'P&L today' : `P&L · ${fmtDay(d, { month: 'long', day: 'numeric' })}`,
+      big: amount(s.net, r), tone: s.net,
+      sub: list.length ? `${plural(s.count, 'trade')} · ${s.wins} won, ${s.losses} lost${o.amt === 'usd' && r !== null ? ` · ${fmtR(r)}` : ''}` : 'No trades this day',
+      curve: list.length > 1 ? pts : null,
+      stats: [['Win rate', list.length ? `${s.winRate.toFixed(0)}%` : '—'], ['Best trade', bestT ? `${small(bestT.pnl, bestT.rMultiple)} ${bestT.ticker}` : '—'], ['Plan', broke ? `Broke ${broke}×` : planned ? 'Followed' : '—']],
+      chips, rUsed: canR(r), name: `day-${d}`,
+    };
+  }
+
+  // ---- canvas drawing
+  const FONT_UI = 'Geist, "Inter", system-ui, -apple-system, "Segoe UI", sans-serif';
+  const FONT_NUM = '"Geist Mono", "JetBrains Mono", ui-monospace, Menlo, monospace';
+  function rrect(ctx, x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
+  function fitText(ctx, text, maxW) {
+    if (ctx.measureText(text).width <= maxW) return text;
+    let t = text; while (t.length > 1 && ctx.measureText(`${t}…`).width > maxW) t = t.slice(0, -1);
+    return `${t.trimEnd()}…`;
+  }
+  function wrapLines(ctx, text, maxW, maxLines) {
+    const words = text.replace(/\s+/g, ' ').split(' '); const lines = []; let cur = '';
+    for (const w of words) {
+      const next = cur ? `${cur} ${w}` : w;
+      if (ctx.measureText(next).width > maxW && cur) { lines.push(cur); cur = w; } else cur = next;
+      if (lines.length === maxLines) break;
+    }
+    if (lines.length < maxLines && cur) lines.push(cur);
+    if (lines.length === maxLines && lines.join(' ').length < text.replace(/\s+/g, ' ').length) lines[maxLines - 1] = fitText(ctx, `${lines[maxLines - 1]}…`, maxW).replace(/……$/, '…');
+    return lines;
+  }
+  function drawMark(ctx, x, y, size, color) {
+    ctx.save(); ctx.translate(x, y); ctx.scale(size / 24, size / 24);
+    ctx.strokeStyle = color; ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.beginPath(); ctx.moveTo(4, 16); ctx.lineTo(9, 11); ctx.lineTo(13, 14); ctx.lineTo(20, 6); ctx.stroke(); ctx.restore();
+  }
+  function loadImg(src) { return new Promise((res) => { if (!src) return res(null); const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = src; }); }
+
+  async function drawShareCard(canvas, kind, o) {
+    const L = SHARE_LOOKS[o.look] || SHARE_LOOKS.sky;
+    const story = o.size !== 'post';
+    const W = 1080, H = story ? 1920 : 1350;
+    canvas.width = W; canvas.height = H;
+    const ctx = canvas.getContext('2d');
+    const d = shareData(kind, o);
+    const img = d && o.curve && d.shot && o.shot ? await loadImg(d.shot) : null;
+    // background
+    const g = ctx.createLinearGradient(W * 0.4, 0, W * 0.6, H);
+    L.bg.forEach((c, i) => g.addColorStop(i / (L.bg.length - 1), c));
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    if (!d) return null;
+    const tone = (n) => (n > 0 ? L.gain : n < 0 ? L.loss : L.ink);
+    const pad = 64, cw = W - 2 * 76, inner = cw - 2 * pad;
+    const blocks = [];
+    const gap = 34;
+    // header: avatar, name, handle and date
+    blocks.push({ h: 96, draw: (x, y) => {
+      ctx.fillStyle = L.av; ctx.beginPath(); ctx.arc(x + 48, y + 48, 48, 0, Math.PI * 2); ctx.fill();
+      drawMark(ctx, x + 22, y + 22, 52, L.avInk);
+      ctx.fillStyle = L.ink; ctx.font = `600 41px ${FONT_UI}`; ctx.textBaseline = 'alphabetic';
+      ctx.fillText('Zenith journal', x + 124, y + 42);
+      ctx.globalAlpha = 0.58; ctx.font = `400 34px ${FONT_UI}`;
+      const h = o.handle.trim().replace(/^@?/, '@');
+      ctx.fillText(fitText(ctx, o.handle.trim() ? `${h} · ${d.when}` : d.when, inner - 124), x + 124, y + 86); ctx.globalAlpha = 1;
+    } });
+    // headline: account, label, the big number, one line under it
+    const bigSize0 = story ? 138 : 120;
+    ctx.font = `500 ${bigSize0}px ${FONT_NUM}`;
+    const bigW = ctx.measureText(d.big).width;
+    const bigSize = Math.min(bigSize0, Math.floor(bigSize0 * (inner / Math.max(bigW, 1)) * 0.98));
+    const headH = (o.acct ? 52 : 0) + 50 + bigSize * 1.08 + 18 + 48;
+    blocks.push({ h: headH, draw: (x, y) => {
+      let yy = y;
+      ctx.fillStyle = L.ink; ctx.globalAlpha = 0.7; ctx.font = `500 37px ${FONT_UI}`;
+      if (o.acct) { ctx.fillText(fitText(ctx, d.acct, inner), x, yy + 36); yy += 52; }
+      ctx.fillText(fitText(ctx, d.label, inner), x, yy + 38); yy += 50; ctx.globalAlpha = 1;
+      ctx.fillStyle = tone(d.tone); ctx.font = `500 ${bigSize}px ${FONT_NUM}`;
+      ctx.fillText(d.big, x - bigSize * 0.04, yy + bigSize * 0.9); yy += bigSize * 1.08 + 18;
+      if (d.sub) { ctx.fillStyle = L.ink; ctx.globalAlpha = 0.75; ctx.font = `400 37px ${FONT_UI}`; ctx.fillText(fitText(ctx, d.sub, inner), x, yy + 34); ctx.globalAlpha = 1; }
+    } });
+    if (d.row) blocks.push({ h: 44, draw: (x, y) => {
+      ctx.fillStyle = L.ink; ctx.globalAlpha = 0.85; ctx.font = `400 36px ${FONT_NUM}`;
+      ctx.fillText(d.row[0], x, y + 34); ctx.textAlign = 'right'; ctx.fillText(d.row[1], x + inner, y + 34); ctx.textAlign = 'left'; ctx.globalAlpha = 1;
+    } });
+    // curve or chart screenshot
+    if (o.curve && d.curve) {
+      const ch = story ? 240 : 190;
+      blocks.push({ h: ch, draw: (x, y) => {
+        const pts = d.curve, mx = Math.max(...pts), mn = Math.min(0, ...pts), sp = mx - mn || 1;
+        const X = (i) => x + (i / (pts.length - 1)) * inner, Y = (v) => y + 10 + (1 - (v - mn) / sp) * (ch - 20);
+        const col = tone(pts[pts.length - 1]);
+        ctx.beginPath(); pts.forEach((v, i) => (i ? ctx.lineTo(X(i), Y(v)) : ctx.moveTo(X(i), Y(v))));
+        const line = new Path2D(); pts.forEach((v, i) => (i ? line.lineTo(X(i), Y(v)) : line.moveTo(X(i), Y(v))));
+        ctx.lineTo(x + inner, y + ch); ctx.lineTo(x, y + ch); ctx.closePath();
+        const fg = ctx.createLinearGradient(0, y, 0, y + ch); fg.addColorStop(0, col + '47'); fg.addColorStop(1, col + '00');
+        ctx.fillStyle = fg; ctx.fill();
+        if (mn < 0 && mx > 0) { ctx.save(); ctx.setLineDash([10, 10]); ctx.strokeStyle = L.line; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x, Y(0)); ctx.lineTo(x + inner, Y(0)); ctx.stroke(); ctx.restore(); }
+        ctx.strokeStyle = col; ctx.lineWidth = 5; ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.stroke(line);
+        ctx.fillStyle = col; ctx.beginPath(); ctx.arc(X(pts.length - 1), Y(pts[pts.length - 1]), 10, 0, Math.PI * 2); ctx.fill();
+      } });
+    } else if (img) {
+      const ch = Math.min(story ? 460 : 320, Math.round(inner * (img.height / img.width)));
+      blocks.push({ h: ch, draw: (x, y) => {
+        ctx.save(); rrect(ctx, x, y, inner, ch, 26); ctx.clip();
+        const s = Math.max(inner / img.width, ch / img.height), iw = img.width * s, ih = img.height * s;
+        ctx.drawImage(img, x + (inner - iw) / 2, y + (ch - ih) / 2, iw, ih); ctx.restore();
+      } });
+    }
+    if (o.stats && d.stats) blocks.push({ h: 100, draw: (x, y) => {
+      const colW = inner / 3;
+      d.stats.forEach(([k, v], i) => {
+        const cx = x + i * colW;
+        ctx.fillStyle = L.ink; ctx.globalAlpha = 0.62; ctx.font = `400 31px ${FONT_UI}`; ctx.fillText(fitText(ctx, k, colW - 16), cx, y + 30);
+        ctx.globalAlpha = 1; ctx.font = `500 46px ${FONT_NUM}`;
+        let fs = 46; while (fs > 28 && ctx.measureText(v).width > colW - 16) { fs -= 2; ctx.font = `500 ${fs}px ${FONT_NUM}`; }
+        ctx.fillText(fitText(ctx, v, colW - 16), cx, y + 88);
+      });
+    } });
+    if (d.chips && d.chips.length) {
+      ctx.font = `500 31px ${FONT_UI}`;
+      const rows = []; let row = [], rw = 0;
+      d.chips.forEach((c) => { const w = ctx.measureText(c.text).width + 56; if (rw + w > inner && row.length) { rows.push(row); row = []; rw = 0; } row.push({ ...c, w }); rw += w + 16; });
+      if (row.length) rows.push(row);
+      blocks.push({ h: rows.length * 68 - 12, draw: (x, y) => {
+        rows.forEach((r, ri) => {
+          let cx = x;
+          r.forEach((c) => {
+            const col = c.tone === 'gain' ? L.gain : c.tone === 'loss' ? L.loss : L.ink;
+            ctx.save(); ctx.globalAlpha = c.tone ? 1 : 0.8; ctx.strokeStyle = col; ctx.lineWidth = 2.5; rrect(ctx, cx, y + ri * 68, c.w, 56, 28); ctx.stroke();
+            ctx.fillStyle = col; ctx.font = `500 31px ${FONT_UI}`; ctx.fillText(c.text, cx + 28, y + ri * 68 + 39); ctx.restore();
+            cx += c.w + 16;
+          });
+        });
+      } });
+    }
+    if (o.note && d.note) {
+      ctx.font = `400 38px ${FONT_UI}`;
+      const lines = wrapLines(ctx, `“${d.note}”`, inner, story ? 5 : 3);
+      blocks.push({ h: lines.length * 53, draw: (x, y) => {
+        ctx.fillStyle = L.ink; ctx.globalAlpha = 0.85; ctx.font = `400 38px ${FONT_UI}`;
+        lines.forEach((l, i) => ctx.fillText(l, x, y + 40 + i * 53)); ctx.globalAlpha = 1;
+      } });
+    }
+    const footTxt = o.amt === 'usd' ? 'Logged in Zenith' : d.rUsed ? 'Amounts shown in R' : 'Amounts shown as % of account';
+    blocks.push({ h: 60, draw: (x, y) => {
+      ctx.strokeStyle = L.line; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x, y + 2); ctx.lineTo(x + inner, y + 2); ctx.stroke();
+      ctx.fillStyle = L.ink; ctx.globalAlpha = 0.66; ctx.font = `400 31px ${FONT_UI}`; ctx.fillText(footTxt, x, y + 52);
+      ctx.strokeStyle = L.ink; ctx.lineWidth = 3; rrect(ctx, x + inner - 44, y + 18, 44, 44, 11); ctx.stroke();
+      drawMark(ctx, x + inner - 42, y + 20, 40, L.ink); ctx.globalAlpha = 1;
+    } });
+    // lay out the card and center it in the safe area (clear of a story's header and reply bar)
+    const contentH = blocks.reduce((a, b) => a + b.h, 0) + gap * (blocks.length - 1);
+    const ch = contentH + pad * 2 - 6;
+    const top = story ? 250 : 64, bottom = story ? 290 : 64;
+    const avail = H - top - bottom;
+    const scale = Math.min(1, avail / ch);
+    const cx = 76, cy = top + (avail - ch * scale) / 2;
+    ctx.save();
+    ctx.translate(W / 2, cy); ctx.scale(scale, scale); ctx.translate(-W / 2, 0);
+    ctx.save(); ctx.shadowColor = L.shadow; ctx.shadowBlur = 90; ctx.shadowOffsetY = 36;
+    ctx.fillStyle = L.card; rrect(ctx, cx, 0, cw, ch, 64); ctx.fill(); ctx.restore();
+    if (o.look !== 'night') { ctx.strokeStyle = 'rgba(15,35,55,.07)'; ctx.lineWidth = 2; rrect(ctx, cx, 0, cw, ch, 64); ctx.stroke(); }
+    let y = pad;
+    blocks.forEach((b) => { b.draw(cx + pad, y); y += b.h + gap; });
+    ctx.restore();
+    return d;
+  }
+
+  async function shareFontsReady() {
+    try { await Promise.all(['600 40px Geist', '400 40px Geist', '500 40px Geist', '500 40px "Geist Mono"', '400 40px "Geist Mono"'].map((f) => document.fonts.load(f))); } catch (e) { /* draw with fallbacks */ }
+  }
+
+  function showShare(kind, extra = {}) {
+    share.trade = extra.trade || null;
+    share.date = extra.date || null;
+    const o = shareOpts();
+    if (kind) o.kind = kind;
+    if (o.kind === 'trade' && !share.trade && !S.trades.length) o.kind = 'day';
+    S.settings.share = o;
+    const seg = (name, label, opts) => `<div class="f"><span class="lbl" id="sh-${name}-l">${label}</span><div class="seg full" role="group" aria-labelledby="sh-${name}-l">${opts.map(([v, t]) => `<button type="button" data-share-${name}="${v}" aria-pressed="${o[name] === v}">${t}</button>`).join('')}</div></div>`;
+    const chk = (k, t, id) => `<label class="sh-chk"${id ? ` id="${id}"` : ''}><input type="checkbox" data-share-opt="${k}"${o[k] ? ' checked' : ''}> ${t}</label>`;
+    openSheet('share', 'Share', `
+      <div class="share-wrap">
+        <div class="share-prev"><canvas id="share-canvas" role="img" aria-label="Share card preview"></canvas></div>
+        <div class="stack share-ctl">
+          ${seg('kind', 'Card', [['day', (share.date || (todayTrades().length ? todayStr() : lastTradeDay() || todayStr())) === todayStr() ? 'Today' : 'Day'], ['all', 'All time'], ['trade', 'Trade']])}
+          ${seg('amt', 'Amounts', [['usd', 'Dollars'], ['pct', '% of account'], ['r', 'R']])}
+          ${seg('look', 'Look', [['sky', 'Sky'], ['night', 'Night'], ['paper', 'Paper']])}
+          ${seg('size', 'Size', [['story', 'Story 9:16'], ['post', 'Post 4:5']])}
+          <div class="f"><span class="lbl">Show</span><div class="sh-chks">
+            ${chk('curve', 'Curve or chart')}${chk('stats', 'Stats')}${chk('acct', 'Account name')}${chk('note', 'Trade note', 'sh-note-w')}
+          </div></div>
+          <div class="f"><label for="sh-handle">Name on the card</label><input id="sh-handle" class="field" maxlength="30" placeholder="@yourname (optional)" value="${esc(o.handle)}" autocomplete="off"></div>
+          <p class="muted small">The image is made on this device; nothing is uploaded. Account names and dollar amounts only show if you choose them.</p>
+        </div>
+      </div>`,
+      `<button class="btn" type="button" data-act="share-save">Save image</button>${navigator.clipboard && window.ClipboardItem ? '<button class="btn" type="button" data-act="share-copy">Copy</button>' : ''}<span class="spacer"></span><button class="btn primary" type="button" data-act="share-go">Share…</button>`);
+    share.canvas = $('#share-canvas');
+    const body = $('#sheet-body');
+    $$('[data-share-kind],[data-share-amt],[data-share-look],[data-share-size]', body).forEach((b) => b.addEventListener('click', () => {
+      const k = ['kind', 'amt', 'look', 'size'].find((n) => b.dataset[`share${n[0].toUpperCase()}${n.slice(1)}`] !== undefined);
+      S.settings.share[k] = b.dataset[`share${k[0].toUpperCase()}${k.slice(1)}`];
+      $$(`[data-share-${k}]`, body).forEach((x) => x.setAttribute('aria-pressed', x === b));
+      redrawShare();
+    }));
+    $$('[data-share-opt]', body).forEach((c) => c.addEventListener('change', () => { S.settings.share[c.dataset.shareOpt] = c.checked; redrawShare(); }));
+    $('#sh-handle').addEventListener('input', (e) => { S.settings.share.handle = e.target.value.slice(0, 30); redrawShare(); });
+    shareFontsReady().then(redrawShare);
+    redrawShare();
+  }
+  let shareSeq = 0;
+  async function redrawShare() {
+    const c = share.canvas; if (!c || !c.isConnected) return;
+    const o = S.settings.share;
+    const w = $('#sh-note-w'); if (w) w.hidden = o.kind !== 'trade';
+    const seq = ++shareSeq;
+    const off = document.createElement('canvas');
+    const d = await drawShareCard(off, o.kind, o);
+    if (seq !== shareSeq || !c.isConnected) return;
+    c.width = off.width; c.height = off.height; c.getContext('2d').drawImage(off, 0, 0);
+    c.classList.toggle('post', o.size === 'post');
+    c.setAttribute('aria-label', d ? `Share card: ${d.label}, ${d.big}, ${d.when}` : 'Share card');
+    share.name = `zenith-${d ? d.name : 'card'}.png`;
+    persistSettings();
+  }
+  const shareBlob = () => new Promise((res) => share.canvas.toBlob(res, 'image/png'));
+  function saveBlob(blob, name) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  }
+  async function shareGo(mode) {
+    const blob = await shareBlob(); if (!blob) return;
+    const name = share.name || 'zenith-card.png';
+    if (mode === 'copy') {
+      try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]); toast('Image copied. Paste it into a post or message.'); } catch (e) { toast('Could not copy here. Use Save image instead.', 'warn'); }
+      return;
+    }
+    if (mode === 'share') {
+      let file = null; try { file = new File([blob], name, { type: 'image/png' }); } catch (e) { /* old browser */ }
+      if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+        try { await navigator.share({ files: [file] }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+      }
+      saveBlob(blob, name);
+      toast('Image saved. This browser can\'t open the share sheet, so post it from your downloads.');
+      return;
+    }
+    saveBlob(blob, name);
+    toast('Image saved');
+  }
+
   // ---------------------------------------------------------------- monthly report (print / PDF)
   /** A self-contained report for one month: no glass, no theme variables, so it prints the same in light and dark. */
   function reportHTML(ym) {
@@ -1279,7 +1606,7 @@
         ${t.createdAt ? `<li><span class="num">${esc(fmtStamp(t.createdAt))}</span>Logged</li>` : ''}
         ${(t.history || []).map((h) => `<li><span class="num">${esc(fmtStamp(h.at))}</span>${h.changes.map((c) => esc(describeChange(c))).join(' · ')}</li>`).join('')}
       </ul></div>` : ''}`,
-      `<button class="btn danger" type="button" data-act="delete" data-id="${esc(t.id)}">Delete</button><span class="spacer"></span><button class="btn" type="button" data-act="duplicate" data-id="${esc(t.id)}">Duplicate</button><button class="btn primary" type="button" data-act="edit" data-id="${esc(t.id)}">Edit</button>`);
+      `<button class="btn danger" type="button" data-act="delete" data-id="${esc(t.id)}">Delete</button><span class="spacer"></span><button class="btn" type="button" data-act="share" data-kind="trade" data-id="${esc(t.id)}">Share</button><button class="btn" type="button" data-act="duplicate" data-id="${esc(t.id)}">Duplicate</button><button class="btn primary" type="button" data-act="edit" data-id="${esc(t.id)}">Edit</button>`);
   }
 
   // ---------------------------------------------------------------- log / edit form
@@ -1761,7 +2088,7 @@
       <div><div class="big-pl ${cls(s.net)}">${money(s.net)}</div><p class="muted">${list.length ? `${plural(s.count, 'trade')} · ${s.wins} won, ${s.losses} lost · fees ${money(s.fees, false)}` : 'No trades on this day'}</p></div>
       ${list.length ? `<div class="rows">${list.map((t) => tradeRow(t)).join('')}</div>` : ''}
       <div class="f"><label for="day-note">Daily journal</label><textarea id="day-note" class="field" rows="6" placeholder="Market context, your plan, what to repeat, what to fix">${esc(S.dayNotes[d] || '')}</textarea></div>`,
-      `<button class="btn" type="button" data-act="log-on-day" data-day="${d}">Log trade on this day</button><span class="spacer"></span><button class="btn primary" type="button" data-act="save-day" data-day="${d}">Save entry</button>`);
+      `<button class="btn" type="button" data-act="log-on-day" data-day="${d}">Log trade on this day</button>${list.length ? `<button class="btn" type="button" data-act="share" data-kind="day" data-day="${d}">Share</button>` : ''}<span class="spacer"></span><button class="btn primary" type="button" data-act="save-day" data-day="${d}">Save entry</button>`);
   }
 
   // ---------------------------------------------------------------- settings
@@ -2249,6 +2576,10 @@
     'restore-merge': () => applyRestore('merge'),
     'restore-replace': () => confirmInSheet(`Delete the ${plural(S._all.length, 'trade')} here and load the backup?`, 'Replace', () => applyRestore('replace')),
     report: () => showReport(),
+    share: (el) => showShare(el.dataset.kind, { trade: el.dataset.id ? findTrade(el.dataset.id) : null, date: el.dataset.day || null }),
+    'share-go': () => shareGo('share'),
+    'share-save': () => shareGo('save'),
+    'share-copy': () => shareGo('copy'),
     'report-print': () => printReport(),
     'save-goals': () => saveGoals(),
     playbook: (el) => showPlaybook(el.dataset.setup),
@@ -2404,6 +2735,7 @@
       else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
       return;
     }
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && (e.key === 'S' || e.key === 's')) { e.preventDefault(); if (S.sheet !== 'share') showShare(); return; }
     if (!open && handleSelectionKeys(e)) return;
     if (!open) handleShortcut(e);
   });
@@ -2443,6 +2775,7 @@
       [['C'], 'Size calculator'],
       [['I'], 'Import a CSV'],
       [['Ctrl', 'A'], 'Journal: select all trades (⌘A on Mac)'],
+      [['Ctrl', 'Shift', 'S'], 'Share a P&L card (⌘⇧S on Mac)'],
       [['Delete'], 'Journal: delete the selected trades'],
       [['T'], 'Switch light or dark'],
       [[','], 'Settings'],
