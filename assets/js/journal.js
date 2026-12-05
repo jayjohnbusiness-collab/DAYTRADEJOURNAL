@@ -251,7 +251,7 @@
     const picking = S.sel && !showDate;
     return `<button type="button" class="row" data-trade="${esc(t.id)}"${picking ? ` aria-pressed="${S.sel.has(String(t.id))}"` : ''}>${picking ? '<span class="pick" aria-hidden="true"><svg class="icon"><use href="#i-check"/></svg></span>' : ''}
       <span class="t num">${esc(when)}</span>
-      <span class="sym">${esc(t.ticker)}${(() => { const g = gradeOf(t); return g ? `<span class="grade g-${g.grade.toLowerCase()}${g.auto ? ' auto' : ''}" title="${g.auto ? `Automatic grade ${g.grade}: ${esc(gradeWhy(g.info))}` : `Your grade: ${g.grade}`}">${g.grade}</span>` : ''; })()}${t.mistakes && t.mistakes.length ? '<span class="flag" title="Has a mistake tag"></span>' : ''}${t.planStatus === 'broke' ? '<span class="flag warn" title="Broke plan"></span>' : ''}${t.screenshot ? '<svg class="icon tiny" aria-label="Has screenshot"><use href="#i-image"/></svg>' : ''}</span>
+      <span class="sym"><span class="tk">${esc(t.ticker)}</span>${(() => { const g = gradeOf(t); return g ? `<span class="grade g-${g.grade.toLowerCase()}${g.auto ? ' auto' : ''}" title="${g.auto ? `Automatic grade ${g.grade}: ${esc(gradeWhy(g.info))}` : `Your grade: ${g.grade}`}">${g.grade}</span>` : ''; })()}${t.mistakes && t.mistakes.length ? '<span class="flag" title="Has a mistake tag"></span>' : ''}${t.planStatus === 'broke' ? '<span class="flag warn" title="Broke plan"></span>' : ''}${t.screenshot ? '<svg class="icon tiny" aria-label="Has screenshot"><use href="#i-image"/></svg>' : ''}</span>
       <span class="side">${sideLabel(t.direction)}</span>
       <span class="setup">${esc(t.setup)}${t.history && t.history.length ? ' <span class="edited">edited</span>' : ''}</span>
       <span class="r num">${fR(t.rMultiple)}</span>
