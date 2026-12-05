@@ -869,3 +869,11 @@ html { touch-action: manipulation; -webkit-text-size-adjust: 100%; background: v
   .row { grid-template-columns: 44px 56px minmax(0, 1fr) auto; }
   .selecting .row { grid-template-columns: 24px 44px 56px minmax(0, 1fr) auto; }
 }
+html.ios-gap, html.ios-gap body { height: var(--app-h); }
+html.ios-gap #scene { height: var(--app-h); bottom: auto; }
+/* Fixed layers are placed against the short layout, so push them down by the missing height. */
+html.ios-gap #pattern-bg, html.ios-gap .scrim { bottom: calc(0px - var(--ios-gap)); }
+html.ios-gap .toast { bottom: calc(24px + env(safe-area-inset-bottom, 0px) - var(--ios-gap)); }
+html.ios-gap .sheet { bottom: calc(14px - var(--ios-gap)); }
+@media (max-width: 900px) { html.ios-gap .toast { bottom: calc(96px + env(safe-area-inset-bottom, 0px) - var(--ios-gap)); } }
+@media (max-width: 600px) { html.ios-gap .sheet { bottom: calc(max(8px, env(safe-area-inset-bottom, 0px)) - var(--ios-gap)); } }

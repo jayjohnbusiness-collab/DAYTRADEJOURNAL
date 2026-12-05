@@ -3,6 +3,34 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script>
+/* iPhone home-screen app with a see-through status bar: iOS can lay the page out one status-bar
+   height short of the screen, leaving a band under the tab bar. Stretch to the full screen when that happens. */
+(function () {
+  var d = document.documentElement;
+  function fix() {
+    var standalone = navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
+    var on = false, full = 0;
+    if (standalone && screen && screen.height) {
+      var p = document.createElement('div');
+      p.style.cssText = 'position:fixed;top:0;left:0;width:0;visibility:hidden;pointer-events:none;height:env(safe-area-inset-top,0px)';
+      d.appendChild(p); var top = p.offsetHeight; d.removeChild(p);
+      var land = matchMedia('(orientation: landscape)').matches;
+      full = land ? Math.min(screen.width, screen.height) : Math.max(screen.width, screen.height);
+      var gap = full - Math.min(window.innerHeight, d.clientHeight || window.innerHeight);
+      on = top > 0 && gap > 4 && Math.abs(gap - top) <= 6;
+    }
+    d.classList.toggle('ios-gap', on);
+    if (on) { d.style.setProperty('--app-h', full + 'px'); d.style.setProperty('--ios-gap', (full - Math.min(window.innerHeight, d.clientHeight || window.innerHeight)) + 'px'); }
+    else { d.style.removeProperty('--app-h'); d.style.removeProperty('--ios-gap'); }
+  }
+  fix();
+  window.addEventListener('resize', fix);
+  window.addEventListener('pageshow', fix);
+  window.addEventListener('orientationchange', function () { setTimeout(function () { fix(); window.dispatchEvent(new Event('resize')); }, 350); });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) fix(); });
+})();
+</script>
 <title>Zenith</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <meta name="description" content="Zenith: a calm, minimalist day trading journal with plans, risk guard, calendar and insights. Your data stays in your browser.">

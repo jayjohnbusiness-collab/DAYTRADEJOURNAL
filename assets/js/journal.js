@@ -2588,7 +2588,7 @@
       document.documentElement.classList.toggle('pattern-css', !ok);
     };
     img.onerror = () => { if (token === bgToken) { Glass.setPattern(null); document.documentElement.classList.add('pattern-css'); } };
-    img.src = Patterns.svgDataUrl(ids, mode, window.innerWidth, window.innerHeight, scale);
+    img.src = Patterns.svgDataUrl(ids, mode, window.innerWidth, parseFloat(document.documentElement.style.getPropertyValue('--app-h')) || window.innerHeight, scale);
   }
 
   function toggleTheme() {

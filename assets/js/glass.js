@@ -263,7 +263,8 @@ window.ZGlass = (() => {
   let W = 0, H = 0, dpr = 1, T = {};
   function resize() {
     dpr = Math.min(window.devicePixelRatio || 1, 1.75);
-    W = window.innerWidth; H = window.innerHeight;
+    const appH = parseFloat(document.documentElement.style.getPropertyValue('--app-h'));
+    W = window.innerWidth; H = appH || window.innerHeight;
     canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
     [T.bg, T.a, T.b].forEach(free);
     T.bg = target(canvas.width, canvas.height);
