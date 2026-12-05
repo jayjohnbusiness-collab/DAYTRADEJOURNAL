@@ -259,31 +259,133 @@
     </button>`;
   }
 
+  /** Round axis steps (1, 2, 2.5 or 5 × 10ⁿ) so labels read $0 / $5k / $10k instead of $7,091. */
+  function niceTicks(min, max, want = 4) {
+    const span = max - min || Math.max(1, Math.abs(max)) || 1;
+    const raw = span / want, mag = 10 ** Math.floor(Math.log10(raw));
+    const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((v) => v >= raw) || 10 * mag;
+    const lo = Math.floor(min / step) * step, hi = Math.ceil(max / step) * step;
+    const ticks = []; for (let v = lo; v <= hi + step / 2; v += step) ticks.push(r2(v));
+    return { lo, hi: hi === lo ? lo + step : hi, step, ticks };
+  }
+  const axisMoney = (v, step) => {
+    const a = Math.abs(v), sg = v < 0 ? '−' : '';
+    if (!a) return '$0';
+    if (step >= 1000 || a >= 10000) { const k = a / 1000; return `${sg}$${k.toFixed(step >= 1000 && Number.isInteger(k) ? 0 : step >= 100 ? 1 : 2).replace(/\.0+$/, '')}k`; }
+    return `${sg}$${a.toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
+  };
+
+  /** The equity curve: one point per trading day, so a busy day doesn't stretch the line. */
   function equitySVG(list) {
     const wrap = $('#equity');
-    const w = Math.max(280, wrap.clientWidth || 600), h = 240, padB = 22, padT = 16, gut = 70;
-    const ord = sorted(list);
+    const daily = M.dailyPnl(list);
+    const days = Object.keys(daily).sort();
+    if (!days.length) { wrap.innerHTML = ''; return null; }
+    // pts[0] is the start (0) and pts[i] the running total after day i
     const pts = [0]; let cum = 0;
-    for (const t of ord) { cum += t.pnl; pts.push(r2(cum)); }
-    if (ord.length < 2) { wrap.innerHTML = '<p class="empty">Log at least two trades in this range to draw the curve.</p>'; return; }
-    const min = Math.min(0, ...pts), max = Math.max(0, ...pts), span = max - min || 1;
-    const x = (i) => (i / (pts.length - 1)) * (w - gut);
-    const y = (v) => padT + (1 - (v - min) / span) * (h - padT - padB);
+    days.forEach((d) => { cum += daily[d].net; pts.push(r2(cum)); });
+    const w = Math.max(280, wrap.clientWidth || 600), h = 240, padB = 26, padT = 14, gut = 58, padR = 10;
+    const nt = niceTicks(Math.min(0, ...pts), Math.max(0, ...pts));
+    const plotW = w - gut - padR;
+    const x = (i) => (i / Math.max(1, pts.length - 1)) * plotW;
+    const y = (v) => padT + (1 - (v - nt.lo) / (nt.hi - nt.lo)) * (h - padT - padB);
     const line = pts.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('');
     const end = pts[pts.length - 1];
     const color = end >= 0 ? 'var(--gain)' : 'var(--loss)';
-    const area = `${line}L${x(pts.length - 1).toFixed(1)},${y(min).toFixed(1)}L0,${y(min).toFixed(1)}Z`;
-    const ticks = [max, (max + min) / 2, min].map((v) => `<line x1="0" x2="${w - gut}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${w}" y="${y(v) + 4}" text-anchor="end">${short(r2(v)).replace('+', '')}</text>`).join('');
-    wrap.innerHTML = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Equity curve from ${fmtDay(ord[0].date)} to ${fmtDay(ord[ord.length - 1].date)}, ending at ${money(end)}">
+    const area = `${line}L${x(pts.length - 1).toFixed(1)},${y(nt.lo).toFixed(1)}L0,${y(nt.lo).toFixed(1)}Z`;
+    const grid = nt.ticks.map((v) => `<line x1="0" x2="${plotW}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" stroke="var(--line)"${v === 0 ? ' stroke-dasharray="3 4" stroke-opacity="1" class="zero"' : ''}/><text x="${w - padR}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end">${axisMoney(v, nt.step)}</text>`).join('');
+    // worst drawdown on the curve: highest point before the deepest fall
+    let peakI = 0, ddAmt = 0, ddFrom = 0, ddTo = 0;
+    pts.forEach((v, i) => { if (v > pts[peakI]) peakI = i; const dd = pts[peakI] - v; if (dd > ddAmt) { ddAmt = dd; ddFrom = peakI; ddTo = i; } });
+    const dd = ddAmt > 0 && ddTo > ddFrom ? `<rect class="dd" x="${x(ddFrom).toFixed(1)}" y="${padT}" width="${Math.max(2, x(ddTo) - x(ddFrom)).toFixed(1)}" height="${h - padT - padB}" fill="var(--loss)" opacity=".07"/>
+      <text class="dd-l" x="${Math.min(plotW - 4, Math.max(4, (x(ddFrom) + x(ddTo)) / 2)).toFixed(1)}" y="${padT + 12}" text-anchor="middle">Max drawdown −${short(r2(ddAmt)).replace(/^[+−]/, '')}</text>` : '';
+    // date labels: month starts when the range is long, otherwise a few evenly spaced days
+    const label = (i) => fmtDay(days[i - 1], { month: 'short', day: 'numeric' });
+    const marks = [];
+    const minGap = 64;
+    const months = days.length > 20;
+    days.forEach((d, k) => {
+      const i = k + 1;
+      const isMonth = k === 0 || d.slice(0, 7) !== days[k - 1].slice(0, 7);
+      if (months ? isMonth : true) marks.push({ i, t: months ? pdate(d).toLocaleDateString('en-US', { month: 'short', ...(d.slice(0, 4) !== days[0].slice(0, 4) || days[0].slice(0, 4) !== days[days.length - 1].slice(0, 4) ? { year: '2-digit' } : {}) }) : label(i) });
+    });
+    const kept = []; marks.forEach((m) => { if (!kept.length || x(m.i) - x(kept[kept.length - 1].i) >= minGap) kept.push(m); });
+    const xl = kept.map((m) => `<text x="${Math.min(plotW, x(m.i)).toFixed(1)}" y="${h - 6}" text-anchor="${x(m.i) > plotW - 30 ? 'end' : x(m.i) < 20 ? 'start' : 'middle'}">${esc(m.t)}</text><line x1="${x(m.i).toFixed(1)}" x2="${x(m.i).toFixed(1)}" y1="${h - padB}" y2="${h - padB + 4}" stroke="var(--line-strong)"/>`).join('');
+    wrap.innerHTML = `<svg viewBox="0 0 ${w} ${h}" role="img" tabindex="0" aria-label="Equity curve over ${plural(days.length, 'trading day')} from ${fmtDay(days[0])} to ${fmtDay(days[days.length - 1])}, ending at ${money(end)}${ddAmt ? `, worst drawdown ${money(-ddAmt)}` : ''}. Use the left and right arrow keys to read each day.">
       <defs><linearGradient id="eqf" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".18"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>
-      ${ticks}
-      ${min < 0 && max > 0 ? `<line x1="0" x2="${w - gut}" y1="${y(0)}" y2="${y(0)}" stroke="var(--line-strong)" stroke-dasharray="3 4"/>` : ''}
+      ${grid}${dd}
       <path d="${area}" fill="url(#eqf)"/>
       <path d="${line}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
       <circle cx="${x(pts.length - 1)}" cy="${y(end)}" r="7" fill="${color}" opacity=".18"/>
       <circle cx="${x(pts.length - 1)}" cy="${y(end)}" r="3.5" fill="${color}"/>
-      <text x="0" y="${h - 4}">${fmtDay(ord[0].date, { month: 'short', day: 'numeric' })}</text><text x="${w - gut}" y="${h - 4}" text-anchor="end">${fmtDay(ord[ord.length - 1].date, { month: 'short', day: 'numeric' })}</text>
-    </svg>`;
+      ${xl}
+      <g class="eq-hover" visibility="hidden"><line class="eq-vl" y1="${padT}" y2="${h - padB}" stroke="var(--ink-3)" stroke-dasharray="2 3"/><circle class="eq-dot" r="4.5" fill="${color}" stroke="var(--bg, #fff)" stroke-width="2"/></g>
+    </svg><div class="eq-tip" role="status" aria-live="polite" hidden></div>`;
+    // hover, tap and arrow-key readout
+    const svg = wrap.querySelector('svg'), g = svg.querySelector('.eq-hover'), tip = wrap.querySelector('.eq-tip');
+    let cur = -1;
+    const show = (i) => {
+      i = Math.max(1, Math.min(days.length, i)); cur = i;
+      const d = days[i - 1], info = daily[d];
+      const sx = svg.getBoundingClientRect().width / w;
+      g.setAttribute('visibility', 'visible');
+      g.querySelector('.eq-vl').setAttribute('x1', x(i)); g.querySelector('.eq-vl').setAttribute('x2', x(i));
+      g.querySelector('.eq-dot').setAttribute('cx', x(i)); g.querySelector('.eq-dot').setAttribute('cy', y(pts[i]));
+      tip.innerHTML = `<b>${esc(fmtDay(d, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }))}</b><span>Day <b class="num ${cls(info.net)}">${money(info.net)}</b> · ${plural(info.count, 'trade')}</span><span>Running <b class="num ${cls(pts[i])}">${money(pts[i])}</b></span>`;
+      tip.hidden = false;
+      const tw = tip.offsetWidth, px = x(i) * sx;
+      tip.style.left = `${Math.max(0, Math.min(px - tw / 2, plotW * sx - tw))}px`;
+    };
+    const hide = () => { g.setAttribute('visibility', 'hidden'); tip.hidden = true; cur = -1; };
+    const at = (clientX) => { const r = svg.getBoundingClientRect(); const px = (clientX - r.left) / (r.width / w); return Math.round((px / plotW) * (pts.length - 1)); };
+    svg.addEventListener('pointermove', (e) => show(at(e.clientX)));
+    svg.addEventListener('pointerdown', (e) => show(at(e.clientX)));
+    svg.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') hide(); });
+    svg.addEventListener('blur', hide);
+    svg.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); show((cur < 0 ? days.length + (e.key === 'ArrowLeft' ? 0 : 1) : cur) + (e.key === 'ArrowLeft' ? -1 : 1)); }
+      else if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); e.stopPropagation(); show(e.key === 'Home' ? 1 : days.length); }
+      else if (e.key === 'Escape' && cur > 0) { e.stopPropagation(); hide(); }
+    });
+    return { days: days.length, first: days[0], last: days[days.length - 1], end, dd: ddAmt };
+  }
+
+  const RANGE_NAMES = { 7: 'last 7 days', 30: 'last 30 days', 0: 'all time' };
+  /** Equity, the stats under it and the tip: all follow the 1W / 1M / All range. */
+  function renderEquity() {
+    const list = since(S.range);
+    const name = RANGE_NAMES[S.range] || `last ${S.range} days`;
+    const sub = $('#equity-sub');
+    if (!list.length) {
+      const last = lastTradeDay();
+      $('#equity').innerHTML = S.trades.length
+        ? emptyCta(`No trades in the ${name}. Your last trade was on ${esc(fmtDay(last, { month: 'long', day: 'numeric', year: 'numeric' }))}.`, [['range-all', 'Show all time', 'primary']])
+        : emptyCta('Your equity curve starts with your first trade.', [['log', 'Log trade', 'primary'], ['import', 'Import CSV']]);
+      sub.textContent = '';
+    } else {
+      const e = equitySVG(list);
+      sub.innerHTML = `Running P&amp;L · <span class="num ${cls(e.end)}">${money(e.end)}</span> over ${plural(e.days, 'trading day')} · ${esc(fmtDay(e.first, { month: 'short', day: 'numeric' }))} – ${esc(fmtDay(e.last, { month: 'short', day: 'numeric', year: 'numeric' }))}`;
+    }
+    const m = summary(list);
+    const n = list.length;
+    let prior = [];
+    if (S.range) {
+      const a = new Date(); a.setHours(0, 0, 0, 0); const b = new Date(a);
+      a.setDate(a.getDate() - 2 * S.range + 1); b.setDate(b.getDate() - S.range + 1);
+      prior = S.trades.filter((t) => { const d = pdate(t.date); return d >= a && d < b; });
+    }
+    const p = summary(prior);
+    const ok = (v) => Number.isFinite(v) && v !== Infinity;
+    const vs = S.range === 7 ? 'prior week' : `prior ${S.range}d`;
+    const note = (a, b, f, fallback) => (!n ? `no trades in the ${name}` : prior.length && ok(a) && ok(b) ? `${a - b >= 0 ? '▲' : '▼'} ${f(Math.abs(a - b))} vs ${vs}` : fallback);
+    const decided = m.wins + m.losses;
+    $('#today-stats').innerHTML = [
+      ['Win rate', n && decided ? `${m.winRate.toFixed(0)}%` : '—', note(m.winRate, p.winRate, (v) => `${v.toFixed(0)} pts`, n ? `${m.wins} won · ${m.losses} lost` : '')],
+      ['Profit factor', n && decided ? pf(m.profitFactor) : '—', note(m.profitFactor, p.profitFactor, (v) => v.toFixed(2), n ? name : '')],
+      ['Avg R', n ? fR(m.avgR) : '—', note(m.avgR, p.avgR, (v) => `${v.toFixed(2)}R`, n ? (m.rCount ? `${plural(m.rCount, 'trade')} with a stop` : 'no stops logged') : '')],
+    ].map(([l, v, e]) => `<div class="stat"><span>${l}</span><b>${v}</b><em>${e}</em></div>`).join('');
+    const tips = n >= 3 ? takeaways(list) : [S.trades.length < 3 ? 'Log a few more trades to see patterns here.' : `Too few trades in the ${name} to spot patterns. Switch the range to All to see them.`];
+    $('#today-tip').textContent = tips[1] || tips[0];
   }
 
   /** Empty state: a sentence saying why it's empty and buttons for the next step. btns: [[act, label, tone], ...] */
@@ -448,23 +550,9 @@
       $('#limit-note').textContent = 'Set a daily loss limit in Settings.';
     }
 
-    equitySVG(since(S.range));
+    renderEquity();
     renderAllTime();
     renderGoals();
-
-    const m = summary(since(30));
-    const prior = S.trades.filter((t) => { const d = pdate(t.date); const a = new Date(); a.setHours(0, 0, 0, 0); const b = new Date(a); a.setDate(a.getDate() - 59); b.setDate(b.getDate() - 29); return d >= a && d < b; });
-    const p = summary(prior);
-    const ok = (v) => Number.isFinite(v) && v !== Infinity;
-    const delta = (a, b, f) => (prior.length && ok(a) && ok(b) ? `${a - b >= 0 ? '▲' : '▼'} ${f(Math.abs(a - b))} vs prior 30d` : 'last 30 days');
-    $('#today-stats').innerHTML = [
-      ['Win rate', `${m.winRate.toFixed(0)}%`, delta(m.winRate, p.winRate, (v) => `${v.toFixed(0)} pts`)],
-      ['Profit factor', pf(m.profitFactor), delta(m.profitFactor, p.profitFactor, (v) => v.toFixed(2))],
-      ['Avg R', fR(m.avgR), delta(m.avgR, p.avgR, (v) => `${v.toFixed(2)}R`)],
-    ].map(([l, v, e]) => `<div class="stat"><span>${l}</span><b>${v}</b><em>${e}</em></div>`).join('');
-
-    const tips = takeaways(since(30));
-    $('#today-tip').textContent = tips[1] || tips[0];
 
     const wk = summary(weekTrades());
     const done = !!S.reviews[weekStart()];
@@ -918,7 +1006,7 @@
       ctx.fillStyle = L.av; ctx.beginPath(); ctx.arc(x + 48, y + 48, 48, 0, Math.PI * 2); ctx.fill();
       drawMark(ctx, x + 22, y + 22, 52, L.avInk);
       ctx.fillStyle = L.ink; ctx.font = `600 41px ${FONT_UI}`; ctx.textBaseline = 'alphabetic';
-      ctx.fillText('Zenith journal', x + 124, y + 42);
+      ctx.fillText('Zenith', x + 124, y + 42);
       ctx.globalAlpha = 0.58; ctx.font = `400 34px ${FONT_UI}`;
       const h = o.handle.trim().replace(/^@?/, '@');
       ctx.fillText(fitText(ctx, o.handle.trim() ? `${h} · ${d.when}` : d.when, inner - 124), x + 124, y + 86); ctx.globalAlpha = 1;
@@ -1116,7 +1204,7 @@
     const monthName = new Date(y, mo - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
     const list = sorted(S.trades.filter((t) => t.date.startsWith(ym)));
     const who = allMode() ? 'All accounts' : S.settings.accountName;
-    const head = `<header class="rp-head"><div><p class="rp-eyebrow">Zenith Journal · monthly report</p><h1>${esc(monthName)}</h1><p class="rp-sub">${esc(who)} · printed ${esc(fmtDay(todayStr(), { month: 'short', day: 'numeric', year: 'numeric' }))}</p></div></header>`;
+    const head = `<header class="rp-head"><div><p class="rp-eyebrow">Zenith · monthly report</p><h1>${esc(monthName)}</h1><p class="rp-sub">${esc(who)} · printed ${esc(fmtDay(todayStr(), { month: 'short', day: 'numeric', year: 'numeric' }))}</p></div></header>`;
     if (!list.length) return `<article class="report">${head}<p class="rp-empty">No trades in ${esc(monthName)}.</p></article>`;
     const s = summary(list);
     const tone = (n) => (n > 0 ? 'rp-gain' : n < 0 ? 'rp-loss' : '');
@@ -1182,7 +1270,7 @@
         ${tbl('Best trades', ['Trade', 'Setup', 'P&amp;L'], best)}
         ${tbl('Worst trades', ['Trade', 'Setup', 'P&amp;L'], worst)}
       </div>
-      <p class="rp-foot">Win rate ${S.settings.breakeven === 'win' ? 'counts $0 trades as wins' : S.settings.breakeven === 'loss' ? 'counts $0 trades as losses' : 'leaves $0 trades out'}. Generated by Zenith Journal from data stored in this browser.</p>
+      <p class="rp-foot">Win rate ${S.settings.breakeven === 'win' ? 'counts $0 trades as wins' : S.settings.breakeven === 'loss' ? 'counts $0 trades as losses' : 'leaves $0 trades out'}. Generated by Zenith from data stored in this browser.</p>
     </article>`;
   }
   function showReport(ym) {
@@ -2576,6 +2664,7 @@
     'restore-merge': () => applyRestore('merge'),
     'restore-replace': () => confirmInSheet(`Delete the ${plural(S._all.length, 'trade')} here and load the backup?`, 'Replace', () => applyRestore('replace')),
     report: () => showReport(),
+    'range-all': () => { S.range = 0; $$('[data-range]').forEach((x) => x.setAttribute('aria-pressed', x.dataset.range === '0')); renderEquity(); },
     share: (el) => showShare(el.dataset.kind, { trade: el.dataset.id ? findTrade(el.dataset.id) : null, date: el.dataset.day || null }),
     'share-go': () => shareGo('share'),
     'share-save': () => shareGo('save'),
@@ -2679,7 +2768,7 @@
   const backupText = () => { syncAccountBack(); return Store.backup(S._all, S.settings, S.dayNotes, { plans: S.plans, reviews: S.reviews, prefs: S.prefs, recaps: S.recaps }); };
 
   const pressHandlers = [
-    ['[data-range]', (b) => { S.range = +b.dataset.range; $$('[data-range]').forEach((x) => x.setAttribute('aria-pressed', x === b)); equitySVG(since(S.range)); }],
+    ['[data-range]', (b) => { S.range = +b.dataset.range; $$('[data-range]').forEach((x) => x.setAttribute('aria-pressed', x === b)); renderEquity(); }],
     ['[data-period]', (b) => { S.period = +b.dataset.period; $$('[data-period]').forEach((x) => x.setAttribute('aria-pressed', x === b)); renderInsights(); }],
     ['[data-res]', (b) => { S.filters.res = b.dataset.res; S.dayLimit = 20; $$('[data-res]').forEach((x) => x.setAttribute('aria-pressed', x === b)); renderJournal(); }],
     ['[data-side]', (b) => { form.side = b.dataset.side; $$('[data-side]').forEach((x) => x.setAttribute('aria-pressed', x === b)); preview(); }],
@@ -2897,7 +2986,7 @@
     savePlans(); renderPlan();
   });
   window.addEventListener('hashchange', () => setView(location.hash.slice(1)));
-  let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (S.view === 'today') equitySVG(since(S.range)); }, 120); });
+  let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (S.view === 'today') renderEquity(); }, 120); });
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { Glass.refresh(); applyBackground(); render(); });
   let bgResize; window.addEventListener('resize', () => { clearTimeout(bgResize); bgResize = setTimeout(() => { applyBackground(); pillPlaced = false; placeNavPill(); }, 200); });
   window.addEventListener('storage', (e) => {

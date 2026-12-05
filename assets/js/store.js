@@ -205,7 +205,7 @@
 
     parseBackup(text) {
       const data = JSON.parse(text);
-      if (!data || !Array.isArray(data.trades)) throw new Error('Not a Zenith Journal backup file.');
+      if (!data || !Array.isArray(data.trades)) throw new Error('Not a Zenith backup file.');
       return { trades: data.trades, settings: data.settings || {}, dayNotes: data.dayNotes || {}, plans: data.plans || {}, reviews: data.reviews || {}, prefs: data.prefs || {}, recaps: data.recaps || {} };
     },
 
