@@ -686,7 +686,7 @@
       <form id="goals-form" class="stack" novalidate>
         <div class="f-grid">
           <div class="f"><label for="gl-pnl">Profit goal per month ($)</label><input id="gl-pnl" class="field num" inputmode="decimal" placeholder="Off" value="${esc(M.num(g.pnl) || '')}" autofocus></div>
-          <div class="f"><label for="gl-red">Most red days per month</label><input id="gl-red" class="field num" inputmode="numeric" placeholder="Off" value="${esc(M.num(g.maxRed) || '')}"></div>
+          <div class="f"><label for="gl-red">Max red days a month</label><input id="gl-red" class="field num" inputmode="numeric" placeholder="Off" value="${esc(M.num(g.maxRed) || '')}"></div>
         </div>
         <p class="muted small">A red day is a trading day that closes below $0. Leave a field empty to turn that goal off. Goals apply every month until you change them.</p>
         <button type="submit" hidden></button>
@@ -1146,7 +1146,7 @@
         <div class="share-prev"><canvas id="share-canvas" role="img" aria-label="Share card preview"></canvas></div>
         <div class="stack share-ctl">
           ${seg('kind', 'Card', [['day', (share.date || (todayTrades().length ? todayStr() : lastTradeDay() || todayStr())) === todayStr() ? 'Today' : 'Day'], ['all', 'All time'], ['trade', 'Trade']])}
-          ${seg('amt', 'Amounts', [['usd', 'Dollars'], ['pct', '% of account'], ['r', 'R']])}
+          ${seg('amt', 'Amounts', [['usd', 'Dollars'], ['pct', 'Percent'], ['r', 'R']])}
           ${seg('look', 'Look', [['sky', 'Sky'], ['night', 'Night'], ['paper', 'Paper']])}
           ${seg('size', 'Size', [['story', 'Story 9:16'], ['post', 'Post 4:5']])}
           <div class="f"><span class="lbl">Show</span><div class="sh-chks">
@@ -2210,7 +2210,7 @@
         <div class="f" id="st-goals"><span class="lbl">Monthly goals</span>
           <div class="f-grid">
             <div class="f"><label for="st-goal">Profit goal per month ($)</label><input id="st-goal" class="field num" inputmode="decimal" placeholder="Off" value="${esc(M.num((s.goals || {}).pnl) || '')}"></div>
-            <div class="f"><label for="st-red">Most red days per month</label><input id="st-red" class="field num" inputmode="numeric" placeholder="Off" value="${esc(M.num((s.goals || {}).maxRed) || '')}"></div>
+            <div class="f"><label for="st-red">Max red days a month</label><input id="st-red" class="field num" inputmode="numeric" placeholder="Off" value="${esc(M.num((s.goals || {}).maxRed) || '')}"></div>
           </div>
           <small class="hint">Shown on Today and the Calendar. A red day is a trading day that closes below $0.</small></div>`}
         <div class="f-grid">
@@ -2390,7 +2390,7 @@
       <form class="stack" id="acct-form" novalidate>
         <span class="lbl">Add an account</span>
         <div class="f-grid">
-          <div class="f"><label for="ac-name">Name</label><input id="ac-name" class="field" maxlength="40" placeholder="e.g. Apex 50K eval"></div>
+          <div class="f"><label for="ac-name">Name</label><input id="ac-name" class="field" maxlength="40" placeholder="e.g. Apex 50K"></div>
           <div class="f"><label for="ac-bal">Starting balance</label><input id="ac-bal" class="field num" inputmode="decimal" placeholder="50000"></div>
         </div>
         <p class="err" id="ac-err" role="alert" hidden></p>
@@ -2453,7 +2453,7 @@
         <span class="lbl">Add an entry</span>
         <div class="f-grid">
           ${allMode() ? `<div class="f"><label for="cs-acct">Account</label><select id="cs-acct" class="field">${accounts().map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}</select></div>` : ''}
-          <div class="f"><label for="cs-type">Type</label><select id="cs-type" class="field"><option value="payout">Payout (withdrawal)</option><option value="fee">Fee (evaluation, reset, activation, data)</option><option value="deposit">Deposit</option></select></div>
+          <div class="f"><label for="cs-type">Type</label><select id="cs-type" class="field"><option value="payout">Payout</option><option value="fee">Fee</option><option value="deposit">Deposit</option></select></div>
           <div class="f"><label for="cs-amt">Amount</label><input id="cs-amt" class="field num" inputmode="decimal" placeholder="1500"></div>
           <div class="f"><label for="cs-date">Date</label><input id="cs-date" class="field num" type="date" value="${todayStr()}"></div>
           <div class="f"><label for="cs-note">Note</label><input id="cs-note" class="field" maxlength="60" placeholder="e.g. First payout"></div>
