@@ -6,7 +6,7 @@
  * Trades are never stored here; they live in the browser's localStorage.
  * Bump VERSION when the list of app files changes.
  */
-const VERSION = 'zenith-v17';
+const VERSION = 'zenith-v18';
 const SHELL = [
   './', './index.html', './manifest.webmanifest',
   './assets/css/journal.css',

@@ -1146,7 +1146,8 @@
     const natural = blocks.reduce((a, b) => a + b.h + b.gap, 0);
     const avail = H - top - bottom;
     const boxH = natural + pad * 2;
-    const scale = Math.min(1, avail / boxH);
+    // the card takes about 60% of the story's width, leaving the background room around it
+    const scale = Math.min(0.68, avail / boxH);
     const cy = top + (avail - boxH * scale) / 2.1;
     ctx.save();
     ctx.translate(W / 2, cy); ctx.scale(scale, scale); ctx.translate(-W / 2, 0);
