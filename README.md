@@ -1,4 +1,4 @@
-# Zenith Journal: Day Trading Journal
+# Zenith: Day Trading Journal
 
 A calm, minimalist day trading journal that runs entirely in the browser. Trades, plans and reviews are stored in `localStorage`, so there is no server, no account and no data leaves your machine.
 
