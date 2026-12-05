@@ -1103,7 +1103,7 @@
     // stats with nothing to say (a dash) are left off rather than shown empty
     const stats = (d.stats || []).filter(([, v]) => v && v !== '—');
     if (o.stats && stats.length) blocks.push({ h: T.statH, gap: gp(56), draw: (x, y) => {
-      const colW = inner / 3;
+      const colW = inner / stats.length; // remaining stats share the full width
       stats.forEach(([k, v], i) => {
         const cx = x + i * colW;
         ctx.fillStyle = L.ink; ctx.globalAlpha = 0.62; ctx.font = `400 31px ${FONT_UI}`; ctx.fillText(fitText(ctx, k, colW - 20), cx, y + 30);
