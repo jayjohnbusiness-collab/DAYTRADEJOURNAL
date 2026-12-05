@@ -852,3 +852,20 @@ kbd { font-family: var(--font-num); font-size: 0.6875rem; line-height: 1; paddin
 .eq-tip b { font-weight: 600; }
 .eq-tip span { opacity: .85; }
 .eq-tip .gain, .eq-tip .loss { color: inherit; }
+
+/* ---------- Phone fit ---------- */
+/* No double-tap zoom: taps on buttons fire right away (pinch zoom still works). */
+html { touch-action: manipulation; -webkit-text-size-adjust: 100%; background: var(--bg); }
+/* Installed iPhone app: 100% height stops short of the screen bottom under a translucent status bar,
+   which left a band below the tab bar. Viewport units cover the whole screen. */
+@supports (height: 100dvh) { html, body { height: 100dvh; } }
+.rb-short { display: none; }
+.row .pl { white-space: nowrap; }
+@media (max-width: 600px) {
+  .cal-nav { gap: 6px; width: 100%; }
+  .cal-nav h1 { min-width: 0; flex: 1; font-size: 1.1875rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .report-btn { white-space: nowrap; padding-inline: 14px; }
+  .rb-full { display: none; } .rb-short { display: inline; }
+  .row { grid-template-columns: 44px 56px minmax(0, 1fr) auto; }
+  .selecting .row { grid-template-columns: 24px 44px 56px minmax(0, 1fr) auto; }
+}
