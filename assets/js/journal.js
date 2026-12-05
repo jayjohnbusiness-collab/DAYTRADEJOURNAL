@@ -998,11 +998,16 @@
     ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
     if (!d) return null;
     const tone = (n) => (n > 0 ? L.gain : n < 0 ? L.loss : L.ink);
-    const pad = 64, cw = W - 2 * 76, inner = cw - 2 * pad;
+    // Layouts: 'card' floats a card in the middle, 'tall' stretches the card over the safe area,
+    // 'bleed' drops the card and sets everything on the background.
+    const layout = o.layout || 'card';
+    const top = story ? 250 : 72, bottom = story ? 290 : 72;
+    const bleed = layout === 'bleed';
+    const side = bleed ? 104 : 60;
+    const cw = W - 2 * side, pad = bleed ? 0 : 84, inner = cw - 2 * pad;
     const blocks = [];
-    const gap = 34;
     // header: avatar, name, handle and date
-    blocks.push({ h: 96, draw: (x, y) => {
+    blocks.push({ h: 96, gap: 0, draw: (x, y) => {
       ctx.fillStyle = L.av; ctx.beginPath(); ctx.arc(x + 48, y + 48, 48, 0, Math.PI * 2); ctx.fill();
       drawMark(ctx, x + 22, y + 22, 52, L.avInk);
       ctx.fillStyle = L.ink; ctx.font = `600 41px ${FONT_UI}`; ctx.textBaseline = 'alphabetic';
@@ -1012,56 +1017,58 @@
       ctx.fillText(fitText(ctx, o.handle.trim() ? `${h} · ${d.when}` : d.when, inner - 124), x + 124, y + 86); ctx.globalAlpha = 1;
     } });
     // headline: account, label, the big number, one line under it
-    const bigSize0 = story ? 138 : 120;
+    const bigSize0 = story ? 144 : 124;
     ctx.font = `500 ${bigSize0}px ${FONT_NUM}`;
     const bigW = ctx.measureText(d.big).width;
-    const bigSize = Math.min(bigSize0, Math.floor(bigSize0 * (inner / Math.max(bigW, 1)) * 0.98));
-    const headH = (o.acct ? 52 : 0) + 50 + bigSize * 1.08 + 18 + 48;
-    blocks.push({ h: headH, draw: (x, y) => {
+    const bigSize = Math.min(bigSize0, Math.floor(bigSize0 * (inner / Math.max(bigW, 1)) * 0.97));
+    const headH = (o.acct ? 50 : 0) + 46 + bigSize * 1.04 + (d.sub ? 58 : 0);
+    blocks.push({ h: headH, gap: 64, draw: (x, y) => {
       let yy = y;
       ctx.fillStyle = L.ink; ctx.globalAlpha = 0.7; ctx.font = `500 37px ${FONT_UI}`;
-      if (o.acct) { ctx.fillText(fitText(ctx, d.acct, inner), x, yy + 36); yy += 52; }
-      ctx.fillText(fitText(ctx, d.label, inner), x, yy + 38); yy += 50; ctx.globalAlpha = 1;
+      if (o.acct) { ctx.fillText(fitText(ctx, d.acct, inner), x, yy + 36); yy += 50; }
+      ctx.fillText(fitText(ctx, d.label, inner), x, yy + 36); yy += 46; ctx.globalAlpha = 1;
       ctx.fillStyle = tone(d.tone); ctx.font = `500 ${bigSize}px ${FONT_NUM}`;
-      ctx.fillText(d.big, x - bigSize * 0.04, yy + bigSize * 0.9); yy += bigSize * 1.08 + 18;
-      if (d.sub) { ctx.fillStyle = L.ink; ctx.globalAlpha = 0.75; ctx.font = `400 37px ${FONT_UI}`; ctx.fillText(fitText(ctx, d.sub, inner), x, yy + 34); ctx.globalAlpha = 1; }
+      ctx.fillText(d.big, x - bigSize * 0.04, yy + bigSize * 0.88); yy += bigSize * 1.04;
+      if (d.sub) { ctx.fillStyle = L.ink; ctx.globalAlpha = 0.72; ctx.font = `400 36px ${FONT_UI}`; ctx.fillText(fitText(ctx, d.sub, inner), x, yy + 44); ctx.globalAlpha = 1; }
     } });
-    if (d.row) blocks.push({ h: 44, draw: (x, y) => {
+    if (d.row) blocks.push({ h: 44, gap: 28, draw: (x, y) => {
       ctx.fillStyle = L.ink; ctx.globalAlpha = 0.85; ctx.font = `400 36px ${FONT_NUM}`;
       ctx.fillText(d.row[0], x, y + 34); ctx.textAlign = 'right'; ctx.fillText(d.row[1], x + inner, y + 34); ctx.textAlign = 'left'; ctx.globalAlpha = 1;
     } });
     // curve or chart screenshot
     if (o.curve && d.curve) {
-      const ch = story ? 240 : 190;
-      blocks.push({ h: ch, draw: (x, y) => {
+      const ch0 = story ? 260 : 200;
+      blocks.push({ h: ch0, gap: 56, grow: story ? 300 : 120, draw: (x, y, ch) => {
+        // keep the line and its end dot inside the content box
+        const inset = 14, w = inner - inset;
         const pts = d.curve, mx = Math.max(...pts), mn = Math.min(0, ...pts), sp = mx - mn || 1;
-        const X = (i) => x + (i / (pts.length - 1)) * inner, Y = (v) => y + 10 + (1 - (v - mn) / sp) * (ch - 20);
+        const X = (i) => x + (i / (pts.length - 1)) * w, Y = (v) => y + inset + (1 - (v - mn) / sp) * (ch - 2 * inset);
         const col = tone(pts[pts.length - 1]);
-        ctx.beginPath(); pts.forEach((v, i) => (i ? ctx.lineTo(X(i), Y(v)) : ctx.moveTo(X(i), Y(v))));
         const line = new Path2D(); pts.forEach((v, i) => (i ? line.lineTo(X(i), Y(v)) : line.moveTo(X(i), Y(v))));
-        ctx.lineTo(x + inner, y + ch); ctx.lineTo(x, y + ch); ctx.closePath();
-        const fg = ctx.createLinearGradient(0, y, 0, y + ch); fg.addColorStop(0, col + '47'); fg.addColorStop(1, col + '00');
+        ctx.beginPath(); pts.forEach((v, i) => (i ? ctx.lineTo(X(i), Y(v)) : ctx.moveTo(X(i), Y(v))));
+        ctx.lineTo(x + w, y + ch); ctx.lineTo(x, y + ch); ctx.closePath();
+        const fg = ctx.createLinearGradient(0, y, 0, y + ch); fg.addColorStop(0, col + '40'); fg.addColorStop(1, col + '00');
         ctx.fillStyle = fg; ctx.fill();
-        if (mn < 0 && mx > 0) { ctx.save(); ctx.setLineDash([10, 10]); ctx.strokeStyle = L.line; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x, Y(0)); ctx.lineTo(x + inner, Y(0)); ctx.stroke(); ctx.restore(); }
+        if (mn < 0 && mx > 0) { ctx.save(); ctx.setLineDash([10, 10]); ctx.strokeStyle = L.line; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x, Y(0)); ctx.lineTo(x + w, Y(0)); ctx.stroke(); ctx.restore(); }
         ctx.strokeStyle = col; ctx.lineWidth = 5; ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.stroke(line);
-        ctx.fillStyle = col; ctx.beginPath(); ctx.arc(X(pts.length - 1), Y(pts[pts.length - 1]), 10, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = col; ctx.beginPath(); ctx.arc(X(pts.length - 1), Y(pts[pts.length - 1]), 11, 0, Math.PI * 2); ctx.fill();
       } });
     } else if (img) {
-      const ch = Math.min(story ? 460 : 320, Math.round(inner * (img.height / img.width)));
-      blocks.push({ h: ch, draw: (x, y) => {
+      const ch0 = Math.min(story ? 460 : 320, Math.round(inner * (img.height / img.width)));
+      blocks.push({ h: ch0, gap: 56, draw: (x, y, ch) => {
         ctx.save(); rrect(ctx, x, y, inner, ch, 26); ctx.clip();
         const s = Math.max(inner / img.width, ch / img.height), iw = img.width * s, ih = img.height * s;
         ctx.drawImage(img, x + (inner - iw) / 2, y + (ch - ih) / 2, iw, ih); ctx.restore();
       } });
     }
-    if (o.stats && d.stats) blocks.push({ h: 100, draw: (x, y) => {
+    if (o.stats && d.stats) blocks.push({ h: 100, gap: 56, draw: (x, y) => {
       const colW = inner / 3;
       d.stats.forEach(([k, v], i) => {
         const cx = x + i * colW;
-        ctx.fillStyle = L.ink; ctx.globalAlpha = 0.62; ctx.font = `400 31px ${FONT_UI}`; ctx.fillText(fitText(ctx, k, colW - 16), cx, y + 30);
+        ctx.fillStyle = L.ink; ctx.globalAlpha = 0.62; ctx.font = `400 31px ${FONT_UI}`; ctx.fillText(fitText(ctx, k, colW - 20), cx, y + 30);
         ctx.globalAlpha = 1; ctx.font = `500 46px ${FONT_NUM}`;
-        let fs = 46; while (fs > 28 && ctx.measureText(v).width > colW - 16) { fs -= 2; ctx.font = `500 ${fs}px ${FONT_NUM}`; }
-        ctx.fillText(fitText(ctx, v, colW - 16), cx, y + 88);
+        let fs = 46; while (fs > 28 && ctx.measureText(v).width > colW - 20) { fs -= 2; ctx.font = `500 ${fs}px ${FONT_NUM}`; }
+        ctx.fillText(fitText(ctx, v, colW - 20), cx, y + 88);
       });
     } });
     if (d.chips && d.chips.length) {
@@ -1069,7 +1076,7 @@
       const rows = []; let row = [], rw = 0;
       d.chips.forEach((c) => { const w = ctx.measureText(c.text).width + 56; if (rw + w > inner && row.length) { rows.push(row); row = []; rw = 0; } row.push({ ...c, w }); rw += w + 16; });
       if (row.length) rows.push(row);
-      blocks.push({ h: rows.length * 68 - 12, draw: (x, y) => {
+      blocks.push({ h: rows.length * 68 - 12, gap: 44, draw: (x, y) => {
         rows.forEach((r, ri) => {
           let cx = x;
           r.forEach((c) => {
@@ -1084,32 +1091,39 @@
     if (o.note && d.note) {
       ctx.font = `400 38px ${FONT_UI}`;
       const lines = wrapLines(ctx, `“${d.note}”`, inner, story ? 5 : 3);
-      blocks.push({ h: lines.length * 53, draw: (x, y) => {
+      blocks.push({ h: lines.length * 53, gap: 44, draw: (x, y) => {
         ctx.fillStyle = L.ink; ctx.globalAlpha = 0.85; ctx.font = `400 38px ${FONT_UI}`;
         lines.forEach((l, i) => ctx.fillText(l, x, y + 40 + i * 53)); ctx.globalAlpha = 1;
       } });
     }
+    // footer: a rule, then one quiet line (the logo is already in the header)
     const footTxt = o.amt === 'usd' ? 'Logged in Zenith' : d.rUsed ? 'Amounts shown in R' : 'Amounts shown as % of account';
-    blocks.push({ h: 60, draw: (x, y) => {
-      ctx.strokeStyle = L.line; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x, y + 2); ctx.lineTo(x + inner, y + 2); ctx.stroke();
-      ctx.fillStyle = L.ink; ctx.globalAlpha = 0.66; ctx.font = `400 31px ${FONT_UI}`; ctx.fillText(footTxt, x, y + 52);
-      ctx.strokeStyle = L.ink; ctx.lineWidth = 3; rrect(ctx, x + inner - 44, y + 18, 44, 44, 11); ctx.stroke();
-      drawMark(ctx, x + inner - 42, y + 20, 40, L.ink); ctx.globalAlpha = 1;
+    blocks.push({ h: 74, gap: 56, foot: true, draw: (x, y) => {
+      ctx.strokeStyle = L.line; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x, y + 1); ctx.lineTo(x + inner, y + 1); ctx.stroke();
+      ctx.fillStyle = L.ink; ctx.globalAlpha = 0.62; ctx.font = `400 31px ${FONT_UI}`; ctx.fillText(footTxt, x, y + 70);
+      ctx.globalAlpha = 1;
     } });
-    // lay out the card and center it in the safe area (clear of a story's header and reply bar)
-    const contentH = blocks.reduce((a, b) => a + b.h, 0) + gap * (blocks.length - 1);
-    const ch = contentH + pad * 2 - 6;
-    const top = story ? 250 : 64, bottom = story ? 290 : 64;
+    // measure, then fit into the safe area (clear of a story's header and reply bar)
+    const natural = blocks.reduce((a, b) => a + b.h + b.gap, 0);
     const avail = H - top - bottom;
-    const scale = Math.min(1, avail / ch);
-    const cx = 76, cy = top + (avail - ch * scale) / 2;
+    const fill = layout !== 'card';
+    let boxH = fill ? avail : natural + pad * 2;
+    let extra = fill ? Math.max(0, avail - pad * 2 - natural) : 0;
+    // the chart takes some of the spare height; the rest opens up above the headline and the footer
+    blocks.forEach((b) => { b.dh = 0; if (b.grow && extra) { b.dh = Math.min(b.grow, extra); extra -= b.dh; } });
+    if (extra) { blocks[1].gap += Math.round(extra * 0.45); blocks[blocks.length - 1].gap += extra - Math.round(extra * 0.45); }
+    const scale = Math.min(1, avail / (fill ? avail : boxH));
+    if (!fill) boxH = natural + pad * 2;
+    const cy = fill ? top : top + (avail - boxH * scale) / 2.1;
     ctx.save();
     ctx.translate(W / 2, cy); ctx.scale(scale, scale); ctx.translate(-W / 2, 0);
-    ctx.save(); ctx.shadowColor = L.shadow; ctx.shadowBlur = 90; ctx.shadowOffsetY = 36;
-    ctx.fillStyle = L.card; rrect(ctx, cx, 0, cw, ch, 64); ctx.fill(); ctx.restore();
-    if (o.look !== 'night') { ctx.strokeStyle = 'rgba(15,35,55,.07)'; ctx.lineWidth = 2; rrect(ctx, cx, 0, cw, ch, 64); ctx.stroke(); }
+    if (!bleed) {
+      ctx.save(); ctx.shadowColor = L.shadow; ctx.shadowBlur = 90; ctx.shadowOffsetY = 36;
+      ctx.fillStyle = L.card; rrect(ctx, side, 0, cw, boxH, 72); ctx.fill(); ctx.restore();
+      if (o.look !== 'night') { ctx.strokeStyle = 'rgba(15,35,55,.07)'; ctx.lineWidth = 2; rrect(ctx, side, 0, cw, boxH, 72); ctx.stroke(); }
+    }
     let y = pad;
-    blocks.forEach((b) => { b.draw(cx + pad, y); y += b.h + gap; });
+    blocks.forEach((b) => { y += b.gap; b.draw(side + pad, y, b.h + b.dh); y += b.h + b.dh; });
     ctx.restore();
     return d;
   }
