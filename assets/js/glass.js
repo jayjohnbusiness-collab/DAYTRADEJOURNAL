@@ -301,9 +301,11 @@ window.ZGlass = (() => {
   const ind = { x: 0, y: 0, w: 0, h: 0, vx: 0, vy: 0, vw: 0, vh: 0, a: 0, init: false };
   const reduce = matchMedia('(prefers-reduced-motion: reduce)');
   function stepIndicator(dt) {
-    const nav = [...document.querySelectorAll('[data-navgroup="tab"] [aria-current="page"]')].find((el) => el.offsetParent !== null);
+    const nav = [...document.querySelectorAll('[data-navgroup="tab"][data-glass] [aria-current="page"]')].find((el) => el.offsetParent !== null);
     if (!nav) { ind.a += (0 - ind.a) * 0.2; return; }
     const r = nav.getBoundingClientRect();
+    // the lens takes the tab's own corner radius from CSS, so it nests inside the bar's corners
+    ind.r = parseFloat(getComputedStyle(nav).borderTopLeftRadius) || 16;
     const tx = r.left + r.width / 2, ty = r.top + r.height / 2, tw = r.width / 2, th = r.height / 2;
     if (!ind.init || reduce.matches) { Object.assign(ind, { x: tx, y: ty, w: tw, h: th, vx: 0, vy: 0, vw: 0, vh: 0, init: true }); }
     const k = 260, c = 24;
@@ -354,7 +356,7 @@ window.ZGlass = (() => {
     const q = (v) => Math.round(v * 20);
     const sig = [n, ...Array.from(rects.subarray(0, n * 4), q), ...Array.from(prms.subarray(0, n * 4), q),
       q(pr.left), q(pr.top), q(pr.right), q(pr.bottom), sheetOpen ? 1 : 0,
-      q(ind.x), q(ind.y), q(ind.w), q(ind.h), q(ind.stretch || 0), Math.round((ind.a || 0) * 500)].join(',');
+      q(ind.x), q(ind.y), q(ind.w), q(ind.h), q(ind.stretch || 0), q(ind.r || 0), Math.round((ind.a || 0) * 500)].join(',');
     if (!animated && !sceneDirty && !drawDirty && sig === lastSig) return;
     lastSig = sig; drawDirty = false;
     Glass.draws++;
@@ -395,7 +397,7 @@ window.ZGlass = (() => {
     gl.uniform4f(um.u_clip, pr.left, pr.top, pr.right, pr.bottom);
     const s = ind.stretch || 0;
     gl.uniform4f(um.u_ind, ind.x, ind.y, ind.w + s, Math.max(4, ind.h - s * 0.25));
-    gl.uniform1f(um.u_indR, Math.min(ind.h, 16)); gl.uniform1f(um.u_indA, sheetOpen ? 0 : ind.a);
+    gl.uniform1f(um.u_indR, Math.min(ind.h, ind.r || 16)); gl.uniform1f(um.u_indA, sheetOpen ? 0 : ind.a);
     gl.uniform3fv(um.u_tint, colors.tint); gl.uniform1f(um.u_tintA, colors.tintA);
     gl.uniform1f(um.u_sat, colors.sat); gl.uniform1f(um.u_frostOp, colors.frostOp);
     gl.uniform1f(um.u_rimShade, colors.rimShade); gl.uniform1f(um.u_rimLight, colors.rimLight); gl.uniform1f(um.u_rimEnds, colors.rimEnds);
