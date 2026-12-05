@@ -1007,14 +1007,9 @@
     const top = story ? 250 : 72, bottom = story ? 290 : 72;
     const side = 60, cw = W - 2 * side, pad = 84, inner = cw - 2 * pad;
     const blocks = [];
-    // type spacing (mockup variants; one is kept)
-    const SPACING = {
-      now: { name: 42, meta: 86, headH: 96, lab: 46, sub: 44, subH: 58, g1: 64, statV: 88, statH: 100, lh: 53, gm: 1, footT: 70, footH: 74 },
-      a: { name: 40, meta: 90, headH: 100, lab: 60, sub: 56, subH: 70, g1: 72, statV: 96, statH: 108, lh: 57, gm: 1, footT: 74, footH: 78 },
-      b: { name: 40, meta: 94, headH: 104, lab: 70, sub: 66, subH: 80, g1: 84, statV: 102, statH: 114, lh: 61, gm: 1.2, footT: 78, footH: 82 },
-      c: { name: 40, meta: 88, headH: 98, lab: 52, sub: 48, subH: 62, g1: 88, statV: 90, statH: 102, lh: 55, gm: 1.35, footT: 72, footH: 76 },
-    };
-    const T = SPACING[o.spacing] || SPACING.now;
+    // text spacing: header lines, label to number to subline, stat label to value, note line height,
+    // and the gaps between groups (scaled by gm)
+    const T = { name: 40, meta: 94, headH: 104, lab: 70, sub: 66, subH: 80, g1: 84, statV: 102, statH: 114, lh: 61, gm: 1.2, footT: 78, footH: 82 };
     const gp = (n) => Math.round(n * T.gm);
     // header: avatar, name, handle and date
     blocks.push({ h: T.headH, gap: 0, draw: (x, y0) => {
@@ -1049,7 +1044,7 @@
       ctx.fillText(d.big, x - bigSize * 0.04, yy + bigSize * 0.88); yy += bigSize * 1.04;
       if (d.sub) { ctx.fillStyle = L.ink; ctx.globalAlpha = 0.72; ctx.font = `400 36px ${FONT_UI}`; ctx.fillText(fitText(ctx, d.sub, inner), x, yy + T.sub); ctx.globalAlpha = 1; }
     } });
-    if (d.row) blocks.push({ h: 44, gap: 28, draw: (x, y) => {
+    if (d.row) blocks.push({ h: 44, gap: gp(30), draw: (x, y) => {
       ctx.fillStyle = L.ink; ctx.globalAlpha = 0.85; ctx.font = `400 36px ${FONT_NUM}`;
       ctx.fillText(d.row[0], x, y + 34); ctx.textAlign = 'right'; ctx.fillText(d.row[1], x + inner, y + 34); ctx.textAlign = 'left'; ctx.globalAlpha = 1;
     } });
