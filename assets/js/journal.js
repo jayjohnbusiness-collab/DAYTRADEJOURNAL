@@ -998,13 +998,9 @@
     ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
     if (!d) return null;
     const tone = (n) => (n > 0 ? L.gain : n < 0 ? L.loss : L.ink);
-    // Layouts: 'card' floats a card in the middle, 'tall' stretches the card over the safe area,
-    // 'bleed' drops the card and sets everything on the background.
-    const layout = o.layout || 'card';
+    // a card floated in the safe area (clear of a story's header and reply bar)
     const top = story ? 250 : 72, bottom = story ? 290 : 72;
-    const bleed = layout === 'bleed';
-    const side = bleed ? 104 : 60;
-    const cw = W - 2 * side, pad = bleed ? 0 : 84, inner = cw - 2 * pad;
+    const side = 60, cw = W - 2 * side, pad = 84, inner = cw - 2 * pad;
     const blocks = [];
     // header: avatar, name, handle and date
     blocks.push({ h: 96, gap: 0, draw: (x, y) => {
@@ -1038,7 +1034,7 @@
     // curve or chart screenshot
     if (o.curve && d.curve) {
       const ch0 = story ? 260 : 200;
-      blocks.push({ h: ch0, gap: 56, grow: story ? 300 : 120, draw: (x, y, ch) => {
+      blocks.push({ h: ch0, gap: 56, draw: (x, y, ch) => {
         // keep the line and its end dot inside the content box
         const inset = 14, w = inner - inset;
         const pts = d.curve, mx = Math.max(...pts), mn = Math.min(0, ...pts), sp = mx - mn || 1;
@@ -1106,24 +1102,16 @@
     // measure, then fit into the safe area (clear of a story's header and reply bar)
     const natural = blocks.reduce((a, b) => a + b.h + b.gap, 0);
     const avail = H - top - bottom;
-    const fill = layout !== 'card';
-    let boxH = fill ? avail : natural + pad * 2;
-    let extra = fill ? Math.max(0, avail - pad * 2 - natural) : 0;
-    // the chart takes some of the spare height; the rest opens up above the headline and the footer
-    blocks.forEach((b) => { b.dh = 0; if (b.grow && extra) { b.dh = Math.min(b.grow, extra); extra -= b.dh; } });
-    if (extra) { blocks[1].gap += Math.round(extra * 0.45); blocks[blocks.length - 1].gap += extra - Math.round(extra * 0.45); }
-    const scale = Math.min(1, avail / (fill ? avail : boxH));
-    if (!fill) boxH = natural + pad * 2;
-    const cy = fill ? top : top + (avail - boxH * scale) / 2.1;
+    const boxH = natural + pad * 2;
+    const scale = Math.min(1, avail / boxH);
+    const cy = top + (avail - boxH * scale) / 2.1;
     ctx.save();
     ctx.translate(W / 2, cy); ctx.scale(scale, scale); ctx.translate(-W / 2, 0);
-    if (!bleed) {
-      ctx.save(); ctx.shadowColor = L.shadow; ctx.shadowBlur = 90; ctx.shadowOffsetY = 36;
-      ctx.fillStyle = L.card; rrect(ctx, side, 0, cw, boxH, 72); ctx.fill(); ctx.restore();
-      if (o.look !== 'night') { ctx.strokeStyle = 'rgba(15,35,55,.07)'; ctx.lineWidth = 2; rrect(ctx, side, 0, cw, boxH, 72); ctx.stroke(); }
-    }
+    ctx.save(); ctx.shadowColor = L.shadow; ctx.shadowBlur = 90; ctx.shadowOffsetY = 36;
+    ctx.fillStyle = L.card; rrect(ctx, side, 0, cw, boxH, 72); ctx.fill(); ctx.restore();
+    if (o.look !== 'night') { ctx.strokeStyle = 'rgba(15,35,55,.07)'; ctx.lineWidth = 2; rrect(ctx, side, 0, cw, boxH, 72); ctx.stroke(); }
     let y = pad;
-    blocks.forEach((b) => { y += b.gap; b.draw(side + pad, y, b.h + b.dh); y += b.h + b.dh; });
+    blocks.forEach((b) => { y += b.gap; b.draw(side + pad, y, b.h); y += b.h; });
     ctx.restore();
     return d;
   }
