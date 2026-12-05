@@ -1146,7 +1146,7 @@
     const natural = blocks.reduce((a, b) => a + b.h + b.gap, 0);
     const avail = H - top - bottom;
     const boxH = natural + pad * 2;
-    const scale = Math.min(1, avail / boxH);
+    const scale = Math.min(o.cardScale || 1, avail / boxH);
     const cy = top + (avail - boxH * scale) / 2.1;
     ctx.save();
     ctx.translate(W / 2, cy); ctx.scale(scale, scale); ctx.translate(-W / 2, 0);
