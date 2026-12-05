@@ -108,7 +108,19 @@ svg.icon { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: no
   min-height: 0;
 }
 .brand { display: flex; align-items: center; gap: 10px; padding: 0 8px; font-weight: 600; letter-spacing: -0.01em; }
-.brand-mark { width: 26px; height: 26px; border-radius: 7px; display: block; flex: none; box-shadow: 0 0 0 1px var(--line); }
+/* Debossed logo: the mark and name look pressed into the panel (shadow on the upper edge, light catch on the lower). */
+:root { --deb-well: rgba(21, 24, 27, 0.07); --deb-shade: rgba(0, 0, 0, 0.30); --deb-catch: rgba(255, 255, 255, 0.62); --deb-groove: rgba(21, 24, 27, 0.62); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --deb-well: rgba(0, 0, 0, 0.30); --deb-shade: rgba(0, 0, 0, 0.75); --deb-catch: rgba(255, 255, 255, 0.10); --deb-groove: rgba(236, 239, 241, 0.62); } }
+:root[data-theme="dark"] { --deb-well: rgba(0, 0, 0, 0.30); --deb-shade: rgba(0, 0, 0, 0.75); --deb-catch: rgba(255, 255, 255, 0.10); --deb-groove: rgba(236, 239, 241, 0.62); }
+.brand-mark {
+  width: 28px; height: 28px; border-radius: 8px; flex: none; display: grid; place-items: center;
+  background: var(--deb-well);
+  box-shadow: inset 0 1.5px 2.5px var(--deb-shade), inset 0 -1px 0 var(--deb-catch), 0 1px 0 var(--deb-catch);
+}
+.brand-mark svg { width: 20px; height: 20px; fill: none; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; overflow: visible; }
+.brand-mark .gr { stroke: var(--deb-groove); }
+.brand-mark .hl { stroke: var(--deb-catch); transform: translateY(0.9px); }
+.brand-name { color: var(--ink-2); text-shadow: 0 1px 0 var(--deb-catch), 0 -1px 0 color-mix(in srgb, var(--deb-shade) 40%, transparent); }
 .brand small { font-weight: 400; color: var(--ink-3); }
 .log-btn {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -869,3 +881,11 @@ html { touch-action: manipulation; -webkit-text-size-adjust: 100%; background: v
   .row { grid-template-columns: 44px 56px minmax(0, 1fr) auto; }
   .selecting .row { grid-template-columns: 24px 44px 56px minmax(0, 1fr) auto; }
 }
+html.ios-gap, html.ios-gap body { height: var(--app-h); }
+html.ios-gap #scene { height: var(--app-h); bottom: auto; }
+/* Fixed layers are placed against the short layout, so push them down by the missing height. */
+html.ios-gap #pattern-bg, html.ios-gap .scrim { bottom: calc(0px - var(--ios-gap)); }
+html.ios-gap .toast { bottom: calc(24px + env(safe-area-inset-bottom, 0px) - var(--ios-gap)); }
+html.ios-gap .sheet { bottom: calc(14px - var(--ios-gap)); }
+@media (max-width: 900px) { html.ios-gap .toast { bottom: calc(96px + env(safe-area-inset-bottom, 0px) - var(--ios-gap)); } }
+@media (max-width: 600px) { html.ios-gap .sheet { bottom: calc(max(8px, env(safe-area-inset-bottom, 0px)) - var(--ios-gap)); } }
