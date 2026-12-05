@@ -872,16 +872,18 @@
 
   // ---------------------------------------------------------------- share cards (image for Instagram, X, Messages)
   /*
-   * The card is drawn on a canvas at 1080 px wide (story 1080×1920, post 1080×1350). The preview in the
-   * sheet is that same canvas, so what you see is the exact image. Nothing is uploaded; the PNG is made here.
+   * The image is just the card (960 px wide, as tall as its content, square corners), so an Instagram story
+   * can scale it over its own background. The preview in the sheet is that same canvas, so what you see is
+   * the exact image. Nothing is uploaded; the PNG is made here.
    */
-  const SHARE_DEFAULTS = { kind: 'day', amt: 'usd', look: 'sky', size: 'story', curve: true, stats: true, acct: false, note: true, shot: true, handle: '' };
+  const SHARE_DEFAULTS = { kind: 'day', amt: 'usd', look: 'sky', curve: true, stats: true, acct: false, note: true, shot: true, handle: '' };
   const SHARE_LOOKS = {
     sky: { bg: ['#bfe3f5', '#e3f1ec', '#f7efd9'], card: '#ffffff', ink: '#0e1316', gain: '#08704a', loss: '#b52f3d', av: '#111417', avInk: '#ffffff', shadow: 'rgba(15,35,55,.30)', line: 'rgba(127,140,150,.26)' },
     night: { bg: ['#05070a', '#0c1830', '#14284a'], card: '#121821', ink: '#eef2f5', gain: '#3dd68c', loss: '#ff6b72', av: '#eef2f5', avInk: '#121821', shadow: 'rgba(0,0,0,.65)', line: 'rgba(160,175,190,.22)' },
     paper: { bg: ['#fbfbf8', '#fbfbf8', '#f4f3ee'], card: '#ffffff', ink: '#0e1316', gain: '#08704a', loss: '#b52f3d', av: '#111417', avInk: '#ffffff', shadow: 'rgba(0,0,0,.16)', line: 'rgba(127,140,150,.26)' },
   };
-  const shareOpts = () => ({ ...SHARE_DEFAULTS, ...(S.settings.share || {}) });
+  // Paper and Sky draw the same white card now that there is no backdrop, so Paper reads as Light
+  const shareOpts = () => { const o = { ...SHARE_DEFAULTS, ...(S.settings.share || {}) }; if (o.look === 'paper') o.look = 'sky'; return o; };
   const share = { trade: null, date: null, canvas: null };
 
   /** The starting balance that % amounts are measured against: the account, or every account added up. */
@@ -990,26 +992,14 @@
 
   async function drawShareCard(canvas, kind, o) {
     const L = SHARE_LOOKS[o.look] || SHARE_LOOKS.sky;
-    // 'card' exports only the card, so Instagram stories can scale it over their own background
-    const cardOnly = o.size === 'card';
-    const story = o.size !== 'post';
-    const W = 1080, H = story ? 1920 : 1350;
-    canvas.width = W; canvas.height = H;
+    const cw = 960, pad = 84, inner = cw - 2 * pad;
+    canvas.width = cw; canvas.height = 1200;
     const ctx = canvas.getContext('2d');
     const d = shareData(kind, o);
     const img = d && o.curve && d.shot && o.shot ? await loadImg(d.shot) : null;
     const icon = d ? await loadImg(ICON_URL) : null;
-    // background
-    if (!cardOnly) {
-      const g = ctx.createLinearGradient(W * 0.4, 0, W * 0.6, H);
-      L.bg.forEach((c, i) => g.addColorStop(i / (L.bg.length - 1), c));
-      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-    }
-    if (!d) return null;
+    if (!d) { ctx.fillStyle = L.card; ctx.fillRect(0, 0, canvas.width, canvas.height); return null; }
     const tone = (n) => (n > 0 ? L.gain : n < 0 ? L.loss : L.ink);
-    // a card floated in the safe area (clear of a story's header and reply bar)
-    const top = story ? 250 : 72, bottom = story ? 290 : 72;
-    const side = 60, cw = W - 2 * side, pad = 84, inner = cw - 2 * pad;
     const blocks = [];
     // text spacing: header lines, label to number to subline, stat label to value, note line height,
     // and the gaps between groups (scaled by gm)
@@ -1034,7 +1024,7 @@
       ctx.fillText(fitText(ctx, o.handle.trim() ? `${h} · ${d.when}` : d.when, inner - 124), x + 124, ty + T.meta); ctx.globalAlpha = 1;
     } });
     // headline: account, label, the big number, one line under it
-    const bigSize0 = story ? 144 : 124;
+    const bigSize0 = 144;
     ctx.font = `500 ${bigSize0}px ${FONT_NUM}`;
     const bigW = ctx.measureText(d.big).width;
     const bigSize = Math.min(bigSize0, Math.floor(bigSize0 * (inner / Math.max(bigW, 1)) * 0.97));
@@ -1054,7 +1044,7 @@
     } });
     // curve or chart screenshot
     if (o.curve && d.curve) {
-      const ch0 = story ? 260 : 200;
+      const ch0 = 260;
       blocks.push({ h: ch0, gap: gp(56), draw: (x, y, ch) => {
         // keep the line and its end dot inside the content box
         const inset = 14, w = inner - inset;
@@ -1071,7 +1061,7 @@
         ctx.fillStyle = col; ctx.beginPath(); ctx.arc(X(pts.length - 1), Y(pts[pts.length - 1]), 11, 0, Math.PI * 2); ctx.fill();
       } });
     } else if (img) {
-      const ch0 = Math.min(story ? 460 : 320, Math.round(inner * (img.height / img.width)));
+      const ch0 = Math.min(460, Math.round(inner * (img.height / img.width)));
       blocks.push({ h: ch0, gap: gp(56), draw: (x, y, ch) => {
         ctx.save(); rrect(ctx, x, y, inner, ch, 26); ctx.clip();
         const s = Math.max(inner / img.width, ch / img.height), iw = img.width * s, ih = img.height * s;
@@ -1107,7 +1097,7 @@
     }
     if (o.note && d.note) {
       ctx.font = `400 38px ${FONT_UI}`;
-      const lines = wrapLines(ctx, `“${d.note}”`, inner, story ? 5 : 3);
+      const lines = wrapLines(ctx, `“${d.note}”`, inner, 5);
       blocks.push({ h: lines.length * T.lh, gap: gp(44), draw: (x, y) => {
         ctx.fillStyle = L.ink; ctx.globalAlpha = 0.85; ctx.font = `400 38px ${FONT_UI}`;
         lines.forEach((l, i) => ctx.fillText(l, x, y + 40 + i * T.lh)); ctx.globalAlpha = 1;
@@ -1120,28 +1110,12 @@
       ctx.fillStyle = L.ink; ctx.globalAlpha = 0.62; ctx.font = `400 31px ${FONT_UI}`; ctx.fillText(footTxt, x, y + T.footT);
       ctx.globalAlpha = 1;
     } });
-    // measure, then fit into the safe area (clear of a story's header and reply bar)
+    // measure, then size the canvas to the card. Square corners: Instagram fills transparent pixels with black.
     const natural = blocks.reduce((a, b) => a + b.h + b.gap, 0);
-    const avail = H - top - bottom;
-    const boxH = natural + pad * 2;
-    if (cardOnly) {
-      // the canvas is just the card, with square corners: Instagram fills transparent pixels with black
-      canvas.width = cw; canvas.height = Math.ceil(boxH);
-      ctx.fillStyle = L.card; ctx.fillRect(0, 0, canvas.width, canvas.height);
-      let y = pad;
-      blocks.forEach((b) => { y += b.gap; b.draw(pad, y, b.h); y += b.h; });
-      return d;
-    }
-    const scale = Math.min(1, avail / boxH);
-    const cy = top + (avail - boxH * scale) / 2.1;
-    ctx.save();
-    ctx.translate(W / 2, cy); ctx.scale(scale, scale); ctx.translate(-W / 2, 0);
-    ctx.save(); ctx.shadowColor = L.shadow; ctx.shadowBlur = 90; ctx.shadowOffsetY = 36;
-    ctx.fillStyle = L.card; rrect(ctx, side, 0, cw, boxH, 72); ctx.fill(); ctx.restore();
-    if (o.look !== 'night') { ctx.strokeStyle = 'rgba(15,35,55,.07)'; ctx.lineWidth = 2; rrect(ctx, side, 0, cw, boxH, 72); ctx.stroke(); }
+    canvas.width = cw; canvas.height = Math.ceil(natural + pad * 2);
+    ctx.fillStyle = L.card; ctx.fillRect(0, 0, canvas.width, canvas.height);
     let y = pad;
-    blocks.forEach((b) => { y += b.gap; b.draw(side + pad, y, b.h); y += b.h; });
-    ctx.restore();
+    blocks.forEach((b) => { y += b.gap; b.draw(pad, y, b.h); y += b.h; });
     return d;
   }
 
@@ -1164,8 +1138,7 @@
         <div class="stack share-ctl">
           ${seg('kind', 'Card', [['day', (share.date || (todayTrades().length ? todayStr() : lastTradeDay() || todayStr())) === todayStr() ? 'Today' : 'Day'], ['all', 'All time'], ['trade', 'Trade']])}
           ${seg('amt', 'Amounts', [['usd', 'Dollars'], ['pct', 'Percent'], ['r', 'R']])}
-          ${seg('look', 'Look', [['sky', 'Sky'], ['night', 'Night'], ['paper', 'Paper']])}
-          ${seg('size', 'Size', [['story', 'Story 9:16'], ['post', 'Post 4:5'], ['card', 'Card only']])}
+          ${seg('look', 'Look', [['sky', 'Light'], ['night', 'Dark']])}
           <div class="f"><span class="lbl">Show</span><div class="sh-chks">
             ${chk('curve', 'Curve or chart')}${chk('stats', 'Stats')}${chk('acct', 'Account name')}${chk('note', 'Trade note', 'sh-note-w')}
           </div></div>
@@ -1176,7 +1149,7 @@
       `<button class="btn" type="button" data-act="share-save">Save image</button>${navigator.clipboard && window.ClipboardItem ? '<button class="btn" type="button" data-act="share-copy">Copy</button>' : ''}<span class="spacer"></span><button class="btn primary" type="button" data-act="share-go">Share…</button>`);
     share.canvas = $('#share-canvas');
     const body = $('#sheet-body');
-    $$('[data-share-kind],[data-share-amt],[data-share-look],[data-share-size]', body).forEach((b) => b.addEventListener('click', () => {
+    $$('[data-share-kind],[data-share-amt],[data-share-look]', body).forEach((b) => b.addEventListener('click', () => {
       const k = ['kind', 'amt', 'look', 'size'].find((n) => b.dataset[`share${n[0].toUpperCase()}${n.slice(1)}`] !== undefined);
       S.settings.share[k] = b.dataset[`share${k[0].toUpperCase()}${k.slice(1)}`];
       $$(`[data-share-${k}]`, body).forEach((x) => x.setAttribute('aria-pressed', x === b));
@@ -1197,8 +1170,6 @@
     const d = await drawShareCard(off, o.kind, o);
     if (seq !== shareSeq || !c.isConnected) return;
     c.width = off.width; c.height = off.height; c.getContext('2d').drawImage(off, 0, 0);
-    c.classList.toggle('post', o.size === 'post');
-    c.classList.toggle('card-only', o.size === 'card');
     c.setAttribute('aria-label', d ? `Share card: ${d.label}, ${d.big}, ${d.when}` : 'Share card');
     share.name = `zenith-${d ? d.name : 'card'}.png`;
     persistSettings();
