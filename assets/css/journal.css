@@ -841,3 +841,14 @@ kbd { font-family: var(--font-num); font-size: 0.6875rem; line-height: 1; paddin
 .sh-chk { display: flex; align-items: center; gap: 8px; color: var(--ink-2); font-size: 0.875rem; cursor: pointer; min-height: 28px; }
 .sh-chk[hidden] { display: none; }
 .sh-chk input { width: 18px; height: 18px; accent-color: var(--ink); }
+
+/* ---------- Equity readout ---------- */
+.eq-sub { font-size: 0.8125rem; margin-top: 2px; }
+.eq-sub .gain { color: var(--gain); } .eq-sub .loss { color: var(--loss); }
+.chart-wrap svg { touch-action: pan-y; cursor: crosshair; }
+.chart-wrap svg:focus-visible { outline: 2px solid var(--ink); outline-offset: 6px; border-radius: 8px; }
+.chart-wrap text.dd-l { fill: var(--loss); font-family: var(--font-ui); font-size: 0.6875rem; }
+.eq-tip { position: absolute; top: -6px; z-index: 2; pointer-events: none; display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border-radius: 12px; background: var(--ink); color: var(--bg, #fff); font-size: 0.8125rem; white-space: nowrap; box-shadow: 0 10px 24px -12px rgba(0,0,0,.5); }
+.eq-tip b { font-weight: 600; }
+.eq-tip span { opacity: .85; }
+.eq-tip .gain, .eq-tip .loss { color: inherit; }
