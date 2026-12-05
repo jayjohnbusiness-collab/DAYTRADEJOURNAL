@@ -909,3 +909,20 @@ html.ios-gap #pattern-bg, html.ios-gap .scrim { bottom: calc(0px - var(--ios-gap
   .sheet-f { padding-bottom: 18px; }
 }
 .size-link { align-self: flex-start; }
+/* Phones: sheet content that was wrapping or spilling */
+@media (max-width: 600px) {
+  /* setup page: Net P&L on its own line, then win rate and profit factor side by side */
+  .pb-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 0; }
+  .pb-kpis .stat:first-child { grid-column: 1 / -1; }
+  .pb-kpis .stat:nth-child(2) { padding-left: 0; border-left: 0; }
+  .pb-kpis .stat:nth-child(3) { padding-left: 20px; border-left: 1px solid var(--line); }
+  .pb-kpis .stat em { white-space: nowrap; }
+  /* trade rows inside sheets: the date stays on one line */
+  .sheet .row { grid-template-columns: 64px minmax(0, 1fr) 48px auto; gap: 10px; }
+  .sheet .row .t { white-space: nowrap; }
+  /* footers: tighter buttons so four fit on one line */
+  .sheet-f { gap: 6px; }
+  .sheet-f .btn { padding: 10px 12px; }
+}
+.chips { align-items: center; }
+.chip { display: inline-flex; align-items: center; line-height: 1.2; }
