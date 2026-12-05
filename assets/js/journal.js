@@ -1125,10 +1125,9 @@
     const avail = H - top - bottom;
     const boxH = natural + pad * 2;
     if (cardOnly) {
-      // the canvas is just the card: rounded corners stay transparent
+      // the canvas is just the card, with square corners: Instagram fills transparent pixels with black
       canvas.width = cw; canvas.height = Math.ceil(boxH);
-      ctx.fillStyle = L.card; rrect(ctx, 0, 0, cw, boxH, 72); ctx.fill();
-      if (o.look !== 'night') { ctx.strokeStyle = 'rgba(15,35,55,.07)'; ctx.lineWidth = 2; rrect(ctx, 1, 1, cw - 2, boxH - 2, 71); ctx.stroke(); }
+      ctx.fillStyle = L.card; ctx.fillRect(0, 0, canvas.width, canvas.height);
       let y = pad;
       blocks.forEach((b) => { y += b.gap; b.draw(pad, y, b.h); y += b.h; });
       return d;
