@@ -926,3 +926,7 @@ html.ios-gap #pattern-bg, html.ios-gap .scrim { bottom: calc(0px - var(--ios-gap
 }
 .chips { align-items: center; }
 .chip { display: inline-flex; align-items: center; line-height: 1.2; }
+/* Phones: free-text fields that hold names get a full row instead of half */
+@media (max-width: 600px) {
+  .f:has(> #st-name), .f:has(> #lf-setup), .f:has(> #ac-name), .f:has(> #cs-note) { grid-column: 1 / -1; }
+}
