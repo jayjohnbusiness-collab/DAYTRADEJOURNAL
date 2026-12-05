@@ -1007,8 +1007,18 @@
     const top = story ? 250 : 72, bottom = story ? 290 : 72;
     const side = 60, cw = W - 2 * side, pad = 84, inner = cw - 2 * pad;
     const blocks = [];
+    // type spacing (mockup variants; one is kept)
+    const SPACING = {
+      now: { name: 42, meta: 86, headH: 96, lab: 46, sub: 44, subH: 58, g1: 64, statV: 88, statH: 100, lh: 53, gm: 1, footT: 70, footH: 74 },
+      a: { name: 40, meta: 90, headH: 100, lab: 60, sub: 56, subH: 70, g1: 72, statV: 96, statH: 108, lh: 57, gm: 1, footT: 74, footH: 78 },
+      b: { name: 40, meta: 94, headH: 104, lab: 70, sub: 66, subH: 80, g1: 84, statV: 102, statH: 114, lh: 61, gm: 1.2, footT: 78, footH: 82 },
+      c: { name: 40, meta: 88, headH: 98, lab: 52, sub: 48, subH: 62, g1: 88, statV: 90, statH: 102, lh: 55, gm: 1.35, footT: 72, footH: 76 },
+    };
+    const T = SPACING[o.spacing] || SPACING.now;
+    const gp = (n) => Math.round(n * T.gm);
     // header: avatar, name, handle and date
-    blocks.push({ h: 96, gap: 0, draw: (x, y) => {
+    blocks.push({ h: T.headH, gap: 0, draw: (x, y0) => {
+      const y = y0 + (T.headH - 96) / 2, ty = y0;
       if (icon) {
         // the home-screen icon (lime with the debossed mark), cut to a circle
         ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.18)'; ctx.shadowBlur = 14; ctx.shadowOffsetY = 4;
@@ -1019,25 +1029,25 @@
         drawMark(ctx, x + 22, y + 22, 52, L.avInk);
       }
       ctx.fillStyle = L.ink; ctx.font = `600 41px ${FONT_UI}`; ctx.textBaseline = 'alphabetic';
-      ctx.fillText('Zenith', x + 124, y + 42);
+      ctx.fillText('Zenith', x + 124, ty + T.name);
       ctx.globalAlpha = 0.58; ctx.font = `400 34px ${FONT_UI}`;
       const h = o.handle.trim().replace(/^@?/, '@');
-      ctx.fillText(fitText(ctx, o.handle.trim() ? `${h} · ${d.when}` : d.when, inner - 124), x + 124, y + 86); ctx.globalAlpha = 1;
+      ctx.fillText(fitText(ctx, o.handle.trim() ? `${h} · ${d.when}` : d.when, inner - 124), x + 124, ty + T.meta); ctx.globalAlpha = 1;
     } });
     // headline: account, label, the big number, one line under it
     const bigSize0 = story ? 144 : 124;
     ctx.font = `500 ${bigSize0}px ${FONT_NUM}`;
     const bigW = ctx.measureText(d.big).width;
     const bigSize = Math.min(bigSize0, Math.floor(bigSize0 * (inner / Math.max(bigW, 1)) * 0.97));
-    const headH = (o.acct ? 50 : 0) + 46 + bigSize * 1.04 + (d.sub ? 58 : 0);
-    blocks.push({ h: headH, gap: 64, draw: (x, y) => {
+    const headH = (o.acct ? 50 : 0) + T.lab + bigSize * 1.04 + (d.sub ? T.subH : 0);
+    blocks.push({ h: headH, gap: T.g1, draw: (x, y) => {
       let yy = y;
       ctx.fillStyle = L.ink; ctx.globalAlpha = 0.7; ctx.font = `500 37px ${FONT_UI}`;
       if (o.acct) { ctx.fillText(fitText(ctx, d.acct, inner), x, yy + 36); yy += 50; }
-      ctx.fillText(fitText(ctx, d.label, inner), x, yy + 36); yy += 46; ctx.globalAlpha = 1;
+      ctx.fillText(fitText(ctx, d.label, inner), x, yy + 36); yy += T.lab; ctx.globalAlpha = 1;
       ctx.fillStyle = tone(d.tone); ctx.font = `500 ${bigSize}px ${FONT_NUM}`;
       ctx.fillText(d.big, x - bigSize * 0.04, yy + bigSize * 0.88); yy += bigSize * 1.04;
-      if (d.sub) { ctx.fillStyle = L.ink; ctx.globalAlpha = 0.72; ctx.font = `400 36px ${FONT_UI}`; ctx.fillText(fitText(ctx, d.sub, inner), x, yy + 44); ctx.globalAlpha = 1; }
+      if (d.sub) { ctx.fillStyle = L.ink; ctx.globalAlpha = 0.72; ctx.font = `400 36px ${FONT_UI}`; ctx.fillText(fitText(ctx, d.sub, inner), x, yy + T.sub); ctx.globalAlpha = 1; }
     } });
     if (d.row) blocks.push({ h: 44, gap: 28, draw: (x, y) => {
       ctx.fillStyle = L.ink; ctx.globalAlpha = 0.85; ctx.font = `400 36px ${FONT_NUM}`;
@@ -1046,7 +1056,7 @@
     // curve or chart screenshot
     if (o.curve && d.curve) {
       const ch0 = story ? 260 : 200;
-      blocks.push({ h: ch0, gap: 56, draw: (x, y, ch) => {
+      blocks.push({ h: ch0, gap: gp(56), draw: (x, y, ch) => {
         // keep the line and its end dot inside the content box
         const inset = 14, w = inner - inset;
         const pts = d.curve, mx = Math.max(...pts), mn = Math.min(0, ...pts), sp = mx - mn || 1;
@@ -1063,20 +1073,20 @@
       } });
     } else if (img) {
       const ch0 = Math.min(story ? 460 : 320, Math.round(inner * (img.height / img.width)));
-      blocks.push({ h: ch0, gap: 56, draw: (x, y, ch) => {
+      blocks.push({ h: ch0, gap: gp(56), draw: (x, y, ch) => {
         ctx.save(); rrect(ctx, x, y, inner, ch, 26); ctx.clip();
         const s = Math.max(inner / img.width, ch / img.height), iw = img.width * s, ih = img.height * s;
         ctx.drawImage(img, x + (inner - iw) / 2, y + (ch - ih) / 2, iw, ih); ctx.restore();
       } });
     }
-    if (o.stats && d.stats) blocks.push({ h: 100, gap: 56, draw: (x, y) => {
+    if (o.stats && d.stats) blocks.push({ h: T.statH, gap: gp(56), draw: (x, y) => {
       const colW = inner / 3;
       d.stats.forEach(([k, v], i) => {
         const cx = x + i * colW;
         ctx.fillStyle = L.ink; ctx.globalAlpha = 0.62; ctx.font = `400 31px ${FONT_UI}`; ctx.fillText(fitText(ctx, k, colW - 20), cx, y + 30);
         ctx.globalAlpha = 1; ctx.font = `500 46px ${FONT_NUM}`;
         let fs = 46; while (fs > 28 && ctx.measureText(v).width > colW - 20) { fs -= 2; ctx.font = `500 ${fs}px ${FONT_NUM}`; }
-        ctx.fillText(fitText(ctx, v, colW - 20), cx, y + 88);
+        ctx.fillText(fitText(ctx, v, colW - 20), cx, y + T.statV);
       });
     } });
     if (d.chips && d.chips.length) {
@@ -1084,7 +1094,7 @@
       const rows = []; let row = [], rw = 0;
       d.chips.forEach((c) => { const w = ctx.measureText(c.text).width + 56; if (rw + w > inner && row.length) { rows.push(row); row = []; rw = 0; } row.push({ ...c, w }); rw += w + 16; });
       if (row.length) rows.push(row);
-      blocks.push({ h: rows.length * 68 - 12, gap: 44, draw: (x, y) => {
+      blocks.push({ h: rows.length * 68 - 12, gap: gp(44), draw: (x, y) => {
         rows.forEach((r, ri) => {
           let cx = x;
           r.forEach((c) => {
@@ -1099,16 +1109,16 @@
     if (o.note && d.note) {
       ctx.font = `400 38px ${FONT_UI}`;
       const lines = wrapLines(ctx, `“${d.note}”`, inner, story ? 5 : 3);
-      blocks.push({ h: lines.length * 53, gap: 44, draw: (x, y) => {
+      blocks.push({ h: lines.length * T.lh, gap: gp(44), draw: (x, y) => {
         ctx.fillStyle = L.ink; ctx.globalAlpha = 0.85; ctx.font = `400 38px ${FONT_UI}`;
-        lines.forEach((l, i) => ctx.fillText(l, x, y + 40 + i * 53)); ctx.globalAlpha = 1;
+        lines.forEach((l, i) => ctx.fillText(l, x, y + 40 + i * T.lh)); ctx.globalAlpha = 1;
       } });
     }
     // footer: a rule, then one quiet line (the logo is already in the header)
     const footTxt = o.amt === 'usd' ? 'Logged in Zenith' : d.rUsed ? 'Amounts shown in R' : 'Amounts shown as % of account';
-    blocks.push({ h: 74, gap: 56, foot: true, draw: (x, y) => {
+    blocks.push({ h: T.footH, gap: gp(56), foot: true, draw: (x, y) => {
       ctx.strokeStyle = L.line; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x, y + 1); ctx.lineTo(x + inner, y + 1); ctx.stroke();
-      ctx.fillStyle = L.ink; ctx.globalAlpha = 0.62; ctx.font = `400 31px ${FONT_UI}`; ctx.fillText(footTxt, x, y + 70);
+      ctx.fillStyle = L.ink; ctx.globalAlpha = 0.62; ctx.font = `400 31px ${FONT_UI}`; ctx.fillText(footTxt, x, y + T.footT);
       ctx.globalAlpha = 1;
     } });
     // measure, then fit into the safe area (clear of a story's header and reply bar)
