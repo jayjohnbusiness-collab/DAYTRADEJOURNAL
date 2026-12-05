@@ -885,9 +885,9 @@
     peach: { name: 'Peach', stops: ['#ffe1cc', '#ffbfae', '#f5a9c6'], glows: [[0.85, 0.15, 0.7, 'rgba(255,240,200,.6)']], css: 'radial-gradient(circle at 85% 12%,rgba(255,240,200,.65),transparent 55%),linear-gradient(170deg,#ffe1cc,#ffbfae,#f5a9c6)' },
     mint: { name: 'Mint', stops: ['#e2fbef', '#b4ecd5', '#86d6bf'], css: 'linear-gradient(170deg,#e2fbef,#b4ecd5,#86d6bf)' },
     grid: { name: 'Paper', stops: ['#f8f7f2', '#eeede6'], grid: 'rgba(20,30,40,.06)', css: 'linear-gradient(rgba(20,30,40,.08) 1px,transparent 1px) 0 0/8px 8px,linear-gradient(90deg,rgba(20,30,40,.08) 1px,transparent 1px) 0 0/8px 8px,linear-gradient(170deg,#f8f7f2,#eeede6)' },
-    midnight: { name: 'Midnight', stops: ['#05070a', '#0c1830', '#14284a'], css: 'linear-gradient(170deg,#05070a,#0c1830,#14284a)' },
-    aurora: { name: 'Aurora', stops: ['#070b14', '#0a1020'], glows: [[0.1, 0.18, 0.9, 'rgba(61,214,140,.42)'], [0.95, 0.5, 0.85, 'rgba(70,110,255,.38)'], [0.3, 0.95, 0.9, 'rgba(160,95,255,.32)']], css: 'radial-gradient(circle at 10% 15%,rgba(61,214,140,.55),transparent 50%),radial-gradient(circle at 95% 50%,rgba(70,110,255,.5),transparent 50%),radial-gradient(circle at 30% 95%,rgba(160,95,255,.45),transparent 50%),#080c16' },
-    graphite: { name: 'Graphite', stops: ['#1a1d21', '#0e1013'], grid: 'rgba(255,255,255,.05)', css: 'linear-gradient(rgba(255,255,255,.07) 1px,transparent 1px) 0 0/8px 8px,linear-gradient(90deg,rgba(255,255,255,.07) 1px,transparent 1px) 0 0/8px 8px,linear-gradient(170deg,#1a1d21,#0e1013)' },
+    midnight: { dark: true, name: 'Midnight', stops: ['#05070a', '#0c1830', '#14284a'], css: 'linear-gradient(170deg,#05070a,#0c1830,#14284a)' },
+    aurora: { dark: true, name: 'Aurora', stops: ['#070b14', '#0a1020'], glows: [[0.1, 0.18, 0.9, 'rgba(61,214,140,.42)'], [0.95, 0.5, 0.85, 'rgba(70,110,255,.38)'], [0.3, 0.95, 0.9, 'rgba(160,95,255,.32)']], css: 'radial-gradient(circle at 10% 15%,rgba(61,214,140,.55),transparent 50%),radial-gradient(circle at 95% 50%,rgba(70,110,255,.5),transparent 50%),radial-gradient(circle at 30% 95%,rgba(160,95,255,.45),transparent 50%),#080c16' },
+    graphite: { dark: true, name: 'Graphite', stops: ['#1a1d21', '#0e1013'], grid: 'rgba(255,255,255,.05)', css: 'linear-gradient(rgba(255,255,255,.07) 1px,transparent 1px) 0 0/8px 8px,linear-gradient(90deg,rgba(255,255,255,.07) 1px,transparent 1px) 0 0/8px 8px,linear-gradient(170deg,#1a1d21,#0e1013)' },
   };
   function drawShareBg(ctx, W, H, key) {
     const B = SHARE_BGS[key] || SHARE_BGS.sky;
@@ -1100,9 +1100,11 @@
         ctx.drawImage(img, x + (inner - iw) / 2, y + (ch - ih) / 2, iw, ih); ctx.restore();
       } });
     }
-    if (o.stats && d.stats) blocks.push({ h: T.statH, gap: gp(56), draw: (x, y) => {
+    // stats with nothing to say (a dash) are left off rather than shown empty
+    const stats = (d.stats || []).filter(([, v]) => v && v !== '—');
+    if (o.stats && stats.length) blocks.push({ h: T.statH, gap: gp(56), draw: (x, y) => {
       const colW = inner / 3;
-      d.stats.forEach(([k, v], i) => {
+      stats.forEach(([k, v], i) => {
         const cx = x + i * colW;
         ctx.fillStyle = L.ink; ctx.globalAlpha = 0.62; ctx.font = `400 31px ${FONT_UI}`; ctx.fillText(fitText(ctx, k, colW - 20), cx, y + 30);
         ctx.globalAlpha = 1; ctx.font = `500 46px ${FONT_NUM}`;
@@ -1193,8 +1195,20 @@
     const body = $('#sheet-body');
     $$('[data-share-kind],[data-share-amt],[data-share-look],[data-share-bg]', body).forEach((b) => b.addEventListener('click', () => {
       const k = ['kind', 'amt', 'look', 'bg'].find((n) => b.dataset[`share${n[0].toUpperCase()}${n.slice(1)}`] !== undefined);
-      S.settings.share[k] = b.dataset[`share${k[0].toUpperCase()}${k.slice(1)}`];
+      const o = S.settings.share;
+      o[k] = b.dataset[`share${k[0].toUpperCase()}${k.slice(1)}`];
       $$(`[data-share-${k}]`, body).forEach((x) => x.setAttribute('aria-pressed', x === b));
+      // the background follows the card: remember the last light and dark background, and switch
+      // to the matching one when the card changes Light/Dark
+      if (k === 'bg') o[SHARE_BGS[o.bg].dark ? 'bgDark' : 'bgLight'] = o.bg;
+      if (k === 'look') {
+        const wantDark = o.look === 'night';
+        if (!!SHARE_BGS[o.bg].dark !== wantDark) {
+          const next = wantDark ? o.bgDark : o.bgLight;
+          o.bg = SHARE_BGS[next] && !!SHARE_BGS[next].dark === wantDark ? next : wantDark ? 'midnight' : 'sky';
+          $$('[data-share-bg]', body).forEach((x) => x.setAttribute('aria-pressed', x.dataset.shareBg === o.bg));
+        }
+      }
       redrawShare();
     }));
     $$('[data-share-opt]', body).forEach((c) => c.addEventListener('change', () => { S.settings.share[c.dataset.shareOpt] = c.checked; redrawShare(); }));
