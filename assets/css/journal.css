@@ -151,7 +151,6 @@ svg.icon { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: no
 }
 .nav-pill.ready { opacity: 1; }
 .nav-pill.instant { transition: none; }
-.no-gl .tabbar a[aria-current="page"] { background: var(--field); box-shadow: inset 0 0 0 1px var(--line); }
 .rail-foot { margin-top: auto; display: flex; flex-direction: column; gap: 12px; padding: 0 8px; }
 .acct { display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; padding: 8px 10px; margin: 0 -10px; border-radius: 12px; }
 .acct:hover { background: var(--field); }
@@ -339,10 +338,21 @@ select.field { width: auto; appearance: none; padding-right: 30px; background-im
 
 /* ---------- mobile chrome ---------- */
 .dock { display: none; }
-.tabbar { display: flex; align-items: center; justify-content: space-around; border-radius: 30px; padding: 6px; flex: 1; height: 62px; }
-.tabbar a { position: relative; flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 0; border-radius: 22px; color: var(--ink-2); text-decoration: none; font-size: 0.6875rem; font-weight: 500; }
+/* Frosted tab bar and + button: same corners as the cards; the selected tab's pill nests inside
+   the bar's corners (22px bar, 6px inset, 16px pill) and slides between tabs. */
+.tabbar { position: relative; display: flex; align-items: center; justify-content: space-around; border-radius: 22px; padding: 6px; flex: 1; height: 62px; }
+.tabbar, .fab { background: var(--dock-bg); -webkit-backdrop-filter: blur(28px) saturate(1.6); backdrop-filter: blur(28px) saturate(1.6); box-shadow: var(--dock-shadow); }
+.tabbar a { position: relative; z-index: 1; flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 0; border-radius: 16px; color: var(--ink-2); text-decoration: none; font-size: 0.6875rem; font-weight: 500; transition: color .2s ease; }
 .tabbar a[aria-current="page"] { color: var(--ink); }
-.fab { width: 62px; height: 62px; border-radius: 31px; display: grid; place-items: center; color: var(--ink); flex: none; }
+.tab-pill {
+  position: absolute; left: 0; top: 6px; width: 0; height: 0; z-index: 0; border-radius: 16px; pointer-events: none;
+  background: var(--tab-pill); box-shadow: var(--tab-pill-shadow);
+  transform: translateX(var(--pill-x, 0)); opacity: 0;
+  transition: transform .42s cubic-bezier(.3, 1.25, .4, 1), width .42s cubic-bezier(.3, 1.25, .4, 1), opacity .2s ease;
+}
+.tab-pill.ready { opacity: 1; }
+.tab-pill.instant { transition: none; }
+.fab { width: 62px; height: 62px; border-radius: 22px; display: grid; place-items: center; color: var(--ink); flex: none; }
 .fab svg { width: 22px; height: 22px; stroke-width: 2; }
 
 /* ---------- sheet ---------- */
@@ -565,7 +575,7 @@ svg.icon.tiny { width: 13px; height: 13px; margin-left: 6px; vertical-align: -2p
 .opaque-ui body { background: var(--scene-base); }
 .opaque-ui [data-glass] { background: var(--solid); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: inset 0 0 0 1px var(--line-strong); }
 .opaque-ui .pane { -webkit-mask-image: none; mask-image: none; }
-.opaque-ui .tabbar a[aria-current="page"] { background: var(--field); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.opaque-ui .tabbar, .opaque-ui .fab { background: var(--solid); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: inset 0 0 0 1px var(--line-strong); }
 /* Increase Contrast: stronger separators and secondary text. */
 @media (prefers-contrast: more) {
   :root { --line: rgba(21, 24, 27, 0.28); --line-strong: rgba(21, 24, 27, 0.45); --ink-2: #2f363b; --ink-3: #454c52; }
@@ -594,21 +604,33 @@ svg.icon.tiny { width: 13px; height: 13px; margin-left: 6px; vertical-align: -2p
   --nav-pill: rgba(255, 255, 255, 0.72);
   --nav-pill-shadow: 0 1px 2px rgba(15, 23, 42, 0.08), 0 4px 12px -6px rgba(15, 23, 42, 0.12), inset 0 0 0 0.5px rgba(15, 23, 42, 0.06);
   --nav-hover: rgba(15, 23, 42, 0.04);
+  --dock-bg: rgba(250, 250, 248, 0.62);
+  --dock-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.7), 0 0 0 1px rgba(21, 24, 27, 0.08), 0 12px 30px -14px rgba(0, 0, 0, 0.28);
+  --tab-pill: rgba(255, 255, 255, 0.85);
+  --tab-pill-shadow: 0 0 0 1px rgba(21, 24, 27, 0.08), 0 2px 8px -3px rgba(0, 0, 0, 0.18);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --nav-pill: rgba(255, 255, 255, 0.1);
     --nav-pill-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 1px 2px rgba(0, 0, 0, 0.35);
     --nav-hover: rgba(255, 255, 255, 0.045);
+    --dock-bg: rgba(34, 37, 41, 0.66);
+    --dock-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1), 0 12px 30px -14px rgba(0, 0, 0, 0.6);
+    --tab-pill: rgba(255, 255, 255, 0.12);
+    --tab-pill-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
   }
 }
 :root[data-theme="dark"] {
   --nav-pill: rgba(255, 255, 255, 0.1);
   --nav-pill-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 1px 2px rgba(0, 0, 0, 0.35);
   --nav-hover: rgba(255, 255, 255, 0.045);
+  --dock-bg: rgba(34, 37, 41, 0.66);
+  --dock-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1), 0 12px 30px -14px rgba(0, 0, 0, 0.6);
+  --tab-pill: rgba(255, 255, 255, 0.12);
+  --tab-pill-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
 }
-.opaque-ui { --nav-pill: var(--field); --nav-pill-shadow: inset 0 0 0 1px var(--line-strong); }
-@media (prefers-reduced-motion: reduce) { .nav-pill { transition: none; } }
+.opaque-ui { --nav-pill: var(--field); --nav-pill-shadow: inset 0 0 0 1px var(--line-strong); --tab-pill: var(--field); --tab-pill-shadow: inset 0 0 0 1px var(--line-strong); }
+@media (prefers-reduced-motion: reduce) { .nav-pill, .tab-pill { transition: none; } }
 
 /* Clicking anywhere outside an open panel closes it. Invisible: the page is already dimmed. */
 .scrim { position: fixed; inset: 0; z-index: 4; display: none; }

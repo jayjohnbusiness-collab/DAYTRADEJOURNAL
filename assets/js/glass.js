@@ -301,7 +301,7 @@ window.ZGlass = (() => {
   const ind = { x: 0, y: 0, w: 0, h: 0, vx: 0, vy: 0, vw: 0, vh: 0, a: 0, init: false };
   const reduce = matchMedia('(prefers-reduced-motion: reduce)');
   function stepIndicator(dt) {
-    const nav = [...document.querySelectorAll('[data-navgroup="tab"] [aria-current="page"]')].find((el) => el.offsetParent !== null);
+    const nav = [...document.querySelectorAll('[data-navgroup="tab"][data-glass] [aria-current="page"]')].find((el) => el.offsetParent !== null);
     if (!nav) { ind.a += (0 - ind.a) * 0.2; return; }
     const r = nav.getBoundingClientRect();
     // the lens takes the tab's own corner radius from CSS, so it nests inside the bar's corners

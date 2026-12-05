@@ -1497,9 +1497,10 @@
     render();
   }
 
-  /** Slide the sidebar's selection pill under the current item. */
-  let pillPlaced = false;
+  /** Slide the sidebar's selection pill (and the phone tab bar's) under the current item. */
+  let pillPlaced = false, tabPlaced = false;
   function placeNavPill() {
+    placeTabPill();
     const pill = $('.nav-pill');
     const item = $('.nav a[aria-current="page"]');
     if (!pill || !item || !item.offsetParent) return;
@@ -1508,6 +1509,19 @@
     pill.style.height = `${item.offsetHeight}px`;
     pill.classList.add('ready');
     if (!pillPlaced) { void pill.offsetHeight; pill.classList.remove('instant'); pillPlaced = true; }
+  }
+
+  function placeTabPill() {
+    const pill = $('.tab-pill');
+    const item = $('.tabbar a[aria-current="page"]');
+    if (!pill || !item || !item.offsetParent) { tabPlaced = false; return; }
+    if (!tabPlaced) pill.classList.add('instant');
+    pill.style.setProperty('--pill-x', `${item.offsetLeft}px`);
+    pill.style.top = `${item.offsetTop}px`;
+    pill.style.width = `${item.offsetWidth}px`;
+    pill.style.height = `${item.offsetHeight}px`;
+    pill.classList.add('ready');
+    if (!tabPlaced) { void pill.offsetHeight; pill.classList.remove('instant'); tabPlaced = true; }
   }
 
   // ---------------------------------------------------------------- sheet
@@ -2991,7 +3005,7 @@
   window.addEventListener('hashchange', () => setView(location.hash.slice(1)));
   let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (S.view === 'today') renderEquity(); }, 120); });
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { Glass.refresh(); applyBackground(); render(); });
-  let bgResize; window.addEventListener('resize', () => { clearTimeout(bgResize); bgResize = setTimeout(() => { applyBackground(); pillPlaced = false; placeNavPill(); }, 200); });
+  let bgResize; window.addEventListener('resize', () => { clearTimeout(bgResize); bgResize = setTimeout(() => { applyBackground(); pillPlaced = false; tabPlaced = false; placeNavPill(); }, 200); });
   window.addEventListener('storage', (e) => {
     if (e.key === Store.KEYS.trades) { S._all = Store.loadTrades() || []; stampAccounts(); render(); }
     if (e.key === Store.KEYS.recaps) { S.recaps = Store.load('recaps', {}); render(); }
