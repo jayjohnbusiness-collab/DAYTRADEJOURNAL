@@ -1010,10 +1010,10 @@
     // header: avatar, name, handle and date
     blocks.push({ h: 96, gap: 0, draw: (x, y) => {
       if (icon) {
-        // the home-screen icon, with the same corner shape
+        // the home-screen icon (lime with the debossed mark), cut to a circle
         ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.18)'; ctx.shadowBlur = 14; ctx.shadowOffsetY = 4;
-        rrect(ctx, x, y, 96, 96, 23); ctx.fillStyle = '#c8fd52'; ctx.fill(); ctx.restore();
-        ctx.save(); rrect(ctx, x, y, 96, 96, 23); ctx.clip(); ctx.drawImage(icon, x, y, 96, 96); ctx.restore();
+        ctx.beginPath(); ctx.arc(x + 48, y + 48, 48, 0, Math.PI * 2); ctx.fillStyle = '#c8fd52'; ctx.fill(); ctx.restore();
+        ctx.save(); ctx.beginPath(); ctx.arc(x + 48, y + 48, 48, 0, Math.PI * 2); ctx.clip(); ctx.drawImage(icon, x, y, 96, 96); ctx.restore();
       } else {
         ctx.fillStyle = L.av; ctx.beginPath(); ctx.arc(x + 48, y + 48, 48, 0, Math.PI * 2); ctx.fill();
         drawMark(ctx, x + 22, y + 22, 52, L.avInk);
