@@ -885,10 +885,6 @@ html.ios-gap, html.ios-gap body { height: var(--app-h); }
 html.ios-gap #scene { height: var(--app-h); bottom: auto; }
 /* Fixed layers are placed against the short layout, so push them down by the missing height. */
 html.ios-gap #pattern-bg, html.ios-gap .scrim { bottom: calc(0px - var(--ios-gap)); }
-html.ios-gap .toast { bottom: calc(24px + env(safe-area-inset-bottom, 0px) - var(--ios-gap)); }
-html.ios-gap .sheet { bottom: calc(14px - var(--ios-gap)); }
-@media (max-width: 900px) { html.ios-gap .toast { bottom: calc(96px + env(safe-area-inset-bottom, 0px) - var(--ios-gap)); } }
-@media (max-width: 600px) { html.ios-gap .sheet { bottom: calc(max(8px, env(safe-area-inset-bottom, 0px)) - var(--ios-gap)); } }
 
 /* Trade rows: keep the ticker, grade and flags on one line; a long ticker is cut with an ellipsis */
 .row .sym { display: flex; align-items: center; min-width: 0; white-space: nowrap; }
@@ -900,3 +896,16 @@ html.ios-gap .sheet { bottom: calc(14px - var(--ios-gap)); }
   .row { grid-template-columns: 44px 92px minmax(0, 1fr) auto; gap: 10px; }
   .selecting .row { grid-template-columns: 24px 44px 92px minmax(0, 1fr) auto; }
 }
+
+/* Phones: iPhone Safari zooms the page when a field under 16px is focused and leaves it zoomed,
+   which pushed sheets past the screen edges. Fields use 16px on touch screens. */
+@media (pointer: coarse), (max-width: 600px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea { font-size: 16px; }
+}
+/* Sheets never get wider than the screen, and their footer stays above the home indicator */
+.sheet-b { overflow-x: hidden; }
+@media (max-width: 600px) {
+  .sheet { max-width: calc(100vw - 16px); }
+  .sheet-f { padding-bottom: 18px; }
+}
+.size-link { align-self: flex-start; }
