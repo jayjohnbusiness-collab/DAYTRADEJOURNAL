@@ -21,6 +21,15 @@ window.ZGlass = (() => {
   let gl = null;
   try { gl = canvas.getContext('webgl2', { antialias: false, alpha: false, preserveDrawingBuffer: false }); } catch (e) { gl = null; }
   if (!gl) { document.documentElement.classList.add('no-gl'); return { ok: false, refresh() {}, setSheet() {}, setPattern() { return false; } }; }
+  // Touch screens: the canvas is redrawn by script, which runs behind the native scroll on phones, so
+  // glass drawn under cards that scroll would trail behind them. Those cards (data-clip) use CSS
+  // backdrop blur there instead, which moves with the page; fixed chrome (tab bar, + button, sheets)
+  // keeps the canvas glass.
+  const touchQuery = matchMedia('(hover: none) and (pointer: coarse)');
+  let touchGlass = touchQuery.matches;
+  const syncTouch = () => { touchGlass = touchQuery.matches; document.documentElement.classList.toggle('touch-glass', touchGlass); };
+  syncTouch();
+  if (touchQuery.addEventListener) touchQuery.addEventListener('change', () => { syncTouch(); drawDirty = true; });
 
   const VS = `#version 300 es
   in vec2 a; void main(){ gl_Position = vec4(a, 0.0, 1.0); }`;
@@ -261,10 +270,12 @@ window.ZGlass = (() => {
   function free(t) { if (t) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fb); } }
 
   let W = 0, H = 0, dpr = 1, T = {};
+  // The canvas's own box is the truth: the installed iPhone app can change its height without a
+  // resize event (e.g. after an update reload), which left the glass drawn stretched below the content.
+  const boxSize = () => { const r = canvas.getBoundingClientRect(); return [Math.round(r.width) || window.innerWidth, Math.round(r.height) || window.innerHeight]; };
   function resize() {
     dpr = Math.min(window.devicePixelRatio || 1, 1.75);
-    const appH = parseFloat(document.documentElement.style.getPropertyValue('--app-h'));
-    W = window.innerWidth; H = appH || window.innerHeight;
+    [W, H] = boxSize();
     canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
     [T.bg, T.a, T.b].forEach(free);
     T.bg = target(canvas.width, canvas.height);
@@ -318,6 +329,8 @@ window.ZGlass = (() => {
     requestAnimationFrame(frame);
     if (document.hidden || document.documentElement.classList.contains('opaque-ui')) { markDirty(); return; }
     const dt = Math.min(0.033, (now - last) / 1000); last = now;
+    const [bw, bh] = boxSize();
+    if (Math.abs(bw - W) > 1 || Math.abs(bh - H) > 1) { resize(); markDirty(); }
     const time = reduce.matches ? 12.0 : (now - start) / 1000;
     stepIndicator(dt);
 
@@ -327,7 +340,7 @@ window.ZGlass = (() => {
     for (const el of document.querySelectorAll('[data-glass]')) {
       if (n >= 8 || el.offsetParent === null && !el.hasAttribute('data-sheet')) continue;
       const clip = el.hasAttribute('data-clip');
-      if (clip && sheetOpen) continue;
+      if (clip && (sheetOpen || touchGlass)) continue;
       const r = el.getBoundingClientRect();
       if (r.width < 2 || r.height < 2 || r.right < -40 || r.left > W + 40 || r.bottom < -40 || r.top > H + 40) continue;
       if (clip && (r.bottom < pr.top || r.top > pr.bottom)) continue;
@@ -415,6 +428,8 @@ window.ZGlass = (() => {
 
   resize(); readTheme();
   window.addEventListener('resize', () => { resize(); markDirty(); });
+  window.addEventListener('pageshow', () => { resize(); markDirty(); });
+  if (window.visualViewport) visualViewport.addEventListener('resize', () => { resize(); markDirty(); });
   requestAnimationFrame(frame);
   const Glass = {
     ok: true,

@@ -929,3 +929,6 @@ html.ios-gap #pattern-bg, html.ios-gap .scrim { bottom: calc(0px - var(--ios-gap
 @media (max-width: 600px) {
   .f:has(> #st-name), .f:has(> #lf-setup), .f:has(> #ac-name), .f:has(> #cs-note) { grid-column: 1 / -1; }
 }
+/* Touch screens: cards that scroll get CSS frosted glass, which moves with the page (see glass.js) */
+.touch-glass [data-glass][data-clip] { background: var(--glass-fb); -webkit-backdrop-filter: blur(24px) saturate(1.4); backdrop-filter: blur(24px) saturate(1.4); box-shadow: inset 0 0 0 1px var(--line), 0 10px 30px -18px rgba(0, 0, 0, .35); }
+.opaque-ui.touch-glass [data-glass][data-clip] { background: var(--solid); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: inset 0 0 0 1px var(--line-strong); }
