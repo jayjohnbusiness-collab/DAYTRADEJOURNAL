@@ -2212,7 +2212,7 @@
             const layers = ids ? Patterns.layerCss(ids, effectiveMode()).map((css) => `<i style="${esc(css)}"></i>`).join('') : '';
             return `<button type="button" class="bg-swatch" data-bg="${pr.id}" aria-pressed="${currentBg() === pr.id}"><span class="sw${ids ? '' : ' ambient'}">${layers}</span>${esc(pr.label)}</button>`;
           }).join('')}</div>
-          <small class="hint">Patterns from Pattern Craft. The glass panels refract the background you pick.</small></div>
+          <small class="hint">Lime is Zenith's own; the patterns are from Pattern Craft. The glass panels refract the background you pick.</small></div>
         <div class="f"><span class="lbl">Playbook setups</span><div class="chips" id="st-setups">${s.strategies.map((x) => pill(x, 'data-rm-setup')).join('')}</div>
           <div class="add-row"><input id="st-new-setup" class="field" placeholder="Add a setup" maxlength="40" aria-label="New setup"><button class="btn" type="button" data-act="add-setup">Add</button></div></div>
         <div class="f"><span class="lbl">Trading rules (your daily checklist)</span><div class="chips" id="st-rules">${(s.rules || []).map((x) => pill(x, 'data-rm-rule')).join('')}</div>

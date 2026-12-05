@@ -29,10 +29,15 @@
     "paper-texture": {"background":"#faf9f6","backgroundImage":"radial-gradient(circle at 1px 1px, rgba(0, 0, 0, 0.08) 1px, transparent 0), repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(0, 0, 0, 0.02) 2px, rgba(0, 0, 0, 0.02) 4px), repeating-linear-gradient(90deg, transparent, transparent 2px, rgba(0, 0, 0, 0.02) 2px, rgba(0, 0, 0, 0.02) 4px)","backgroundSize":"8px 8px, 32px 32px, 32px 32px"},
     // Dark Horizon Glow
     "dark-horizon-glow": {"background":"#000000","backgroundImage":"radial-gradient(125% 125% at 50% 90%, #000000 40%, #0d1a36 100%)","backgroundSize":"100% 100%"},
+    // Lime (Zenith's own, from the owner's image): a soft radial fade, brighter in the middle, greener at the corners
+    "lime-glow": {"background":"#c8fd52","backgroundImage":"radial-gradient(ellipse 75% 70% at 48% 47%, #e0fe51 0%, #d9fd52 30%, rgba(200, 253, 82, 0) 72%), radial-gradient(circle at 100% 0%, #a5fd5b 0%, rgba(165, 253, 91, 0) 38%), radial-gradient(circle at 0% 0%, #adfd50 0%, rgba(173, 253, 80, 0) 34%), radial-gradient(circle at 0% 100%, #bafc50 0%, rgba(186, 252, 80, 0) 34%), radial-gradient(circle at 100% 100%, #b4fc50 0%, rgba(180, 252, 80, 0) 34%)","backgroundSize":"100% 100%"},
+    // Lime, dark: near black with a faint lime glow, so light text stays readable
+    "lime-night": {"background":"#050805","backgroundImage":"radial-gradient(ellipse 85% 65% at 50% 45%, rgba(200, 253, 82, 0.15) 0%, rgba(200, 253, 82, 0) 70%), radial-gradient(circle at 100% 0%, rgba(165, 253, 91, 0.12) 0%, rgba(165, 253, 91, 0) 40%)","backgroundSize":"100% 100%"},
   };
 
   // Bottom layer first. Upper layers drop their background colour so the layer below shows.
   const PRESETS = [
+    { id: 'lime', label: 'Lime', light: ['lime-glow'], dark: ['lime-night'] },
     { id: 'ombre', label: 'Ombre', light: ['ocean-breeze-fade'], dark: ['dark-horizon-glow'] },
     { id: 'chart-paper', label: 'Chart paper', light: ['mint-fresh-breeze', 'basic-grid'], dark: ['arctic-lights-glow', 'dark-basic-grid-faded'] },
     { id: 'dot-matrix', label: 'Dot matrix', light: ['white-grid-with-dots'], dark: ['dark-grid-white-dots'] },
@@ -40,7 +45,7 @@
     { id: 'paper', label: 'Paper', light: ['paper-texture'], dark: ['dark-horizon-glow'] },
     { id: 'ambient', label: 'Ambient (animated)', light: null, dark: null },
   ];
-  const DEFAULT_PRESET = 'ombre';
+  const DEFAULT_PRESET = 'lime';
 
   const kebab = (k) => k.replace(/^Webkit/, '-webkit-').replace(/[A-Z]/g, (c) => '-' + c.toLowerCase());
   const FALLBACK_BASE = { light: '#ffffff', dark: '#020617' };
