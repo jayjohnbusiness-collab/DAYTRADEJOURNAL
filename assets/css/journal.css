@@ -930,3 +930,6 @@ html.ios-gap #pattern-bg, html.ios-gap .scrim { bottom: calc(0px - var(--ios-gap
 @media (max-width: 600px) {
   .f:has(> #st-name), .f:has(> #lf-setup), .f:has(> #ac-name), .f:has(> #cs-note) { grid-column: 1 / -1; }
 }
+/* Share: card-only export has no backdrop; show it on a checkerboard so the transparent corners read */
+.share-prev canvas.card-only { aspect-ratio: auto; height: auto; width: min(100%, 340px); max-height: min(56vh, 600px); object-fit: contain; border-radius: 0; box-shadow: none;
+  background: repeating-conic-gradient(var(--field) 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
