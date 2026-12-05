@@ -872,18 +872,47 @@
 
   // ---------------------------------------------------------------- share cards (image for Instagram, X, Messages)
   /*
-   * The image is just the card (960 px wide, as tall as its content, square corners), so an Instagram story
-   * can scale it over its own background. The preview in the sheet is that same canvas, so what you see is
-   * the exact image. Nothing is uploaded; the PNG is made here.
+   * The image is a 1080×1920 story: a rounded card (Light or Dark) floated on one of eight backgrounds, clear
+   * of a story's header and reply bar. The preview in the sheet is that same canvas, so what you see is the
+   * exact image. Nothing is uploaded; the PNG is made here.
    */
-  const SHARE_DEFAULTS = { kind: 'day', amt: 'usd', look: 'sky', curve: true, stats: true, acct: false, note: true, shot: true, handle: '' };
+  const SHARE_DEFAULTS = { kind: 'day', amt: 'usd', look: 'sky', bg: 'sky', curve: true, stats: true, acct: false, note: true, shot: true, handle: '' };
+  // Story backgrounds: a gradient, plus optional soft glows (x, y, radius as fractions of the width) and a grid.
+  // `css` is the same design for the picker's swatch.
+  const SHARE_BGS = {
+    sky: { name: 'Sky', stops: ['#bfe3f5', '#e3f1ec', '#f7efd9'], css: 'linear-gradient(170deg,#bfe3f5,#e3f1ec,#f7efd9)' },
+    lime: { name: 'Lime', stops: ['#efffa6', '#d4fd5c', '#a9ee57'], glows: [[0.15, 0.1, 0.8, 'rgba(255,255,240,.7)']], css: 'radial-gradient(circle at 15% 8%,rgba(255,255,240,.75),transparent 55%),linear-gradient(170deg,#efffa6,#d4fd5c,#a9ee57)' },
+    peach: { name: 'Peach', stops: ['#ffe1cc', '#ffbfae', '#f5a9c6'], glows: [[0.85, 0.15, 0.7, 'rgba(255,240,200,.6)']], css: 'radial-gradient(circle at 85% 12%,rgba(255,240,200,.65),transparent 55%),linear-gradient(170deg,#ffe1cc,#ffbfae,#f5a9c6)' },
+    mint: { name: 'Mint', stops: ['#e2fbef', '#b4ecd5', '#86d6bf'], css: 'linear-gradient(170deg,#e2fbef,#b4ecd5,#86d6bf)' },
+    grid: { name: 'Paper', stops: ['#f8f7f2', '#eeede6'], grid: 'rgba(20,30,40,.06)', css: 'linear-gradient(rgba(20,30,40,.08) 1px,transparent 1px) 0 0/8px 8px,linear-gradient(90deg,rgba(20,30,40,.08) 1px,transparent 1px) 0 0/8px 8px,linear-gradient(170deg,#f8f7f2,#eeede6)' },
+    midnight: { name: 'Midnight', stops: ['#05070a', '#0c1830', '#14284a'], css: 'linear-gradient(170deg,#05070a,#0c1830,#14284a)' },
+    aurora: { name: 'Aurora', stops: ['#070b14', '#0a1020'], glows: [[0.1, 0.18, 0.9, 'rgba(61,214,140,.42)'], [0.95, 0.5, 0.85, 'rgba(70,110,255,.38)'], [0.3, 0.95, 0.9, 'rgba(160,95,255,.32)']], css: 'radial-gradient(circle at 10% 15%,rgba(61,214,140,.55),transparent 50%),radial-gradient(circle at 95% 50%,rgba(70,110,255,.5),transparent 50%),radial-gradient(circle at 30% 95%,rgba(160,95,255,.45),transparent 50%),#080c16' },
+    graphite: { name: 'Graphite', stops: ['#1a1d21', '#0e1013'], grid: 'rgba(255,255,255,.05)', css: 'linear-gradient(rgba(255,255,255,.07) 1px,transparent 1px) 0 0/8px 8px,linear-gradient(90deg,rgba(255,255,255,.07) 1px,transparent 1px) 0 0/8px 8px,linear-gradient(170deg,#1a1d21,#0e1013)' },
+  };
+  function drawShareBg(ctx, W, H, key) {
+    const B = SHARE_BGS[key] || SHARE_BGS.sky;
+    const g = ctx.createLinearGradient(W * 0.4, 0, W * 0.6, H);
+    B.stops.forEach((c, i) => g.addColorStop(i / (B.stops.length - 1), c));
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    (B.glows || []).forEach(([x, y, r, c]) => {
+      const rg = ctx.createRadialGradient(x * W, y * H, 0, x * W, y * H, r * W);
+      rg.addColorStop(0, c); rg.addColorStop(1, c.replace(/[\d.]+\)$/, '0)'));
+      ctx.fillStyle = rg; ctx.fillRect(0, 0, W, H);
+    });
+    if (B.grid) {
+      ctx.strokeStyle = B.grid; ctx.lineWidth = 2; ctx.beginPath();
+      for (let x = 60; x < W; x += 60) { ctx.moveTo(x, 0); ctx.lineTo(x, H); }
+      for (let y = 60; y < H; y += 60) { ctx.moveTo(0, y); ctx.lineTo(W, y); }
+      ctx.stroke();
+    }
+  }
   const SHARE_LOOKS = {
     sky: { bg: ['#bfe3f5', '#e3f1ec', '#f7efd9'], card: '#ffffff', ink: '#0e1316', gain: '#08704a', loss: '#b52f3d', av: '#111417', avInk: '#ffffff', shadow: 'rgba(15,35,55,.30)', line: 'rgba(127,140,150,.26)' },
     night: { bg: ['#05070a', '#0c1830', '#14284a'], card: '#121821', ink: '#eef2f5', gain: '#3dd68c', loss: '#ff6b72', av: '#eef2f5', avInk: '#121821', shadow: 'rgba(0,0,0,.65)', line: 'rgba(160,175,190,.22)' },
     paper: { bg: ['#fbfbf8', '#fbfbf8', '#f4f3ee'], card: '#ffffff', ink: '#0e1316', gain: '#08704a', loss: '#b52f3d', av: '#111417', avInk: '#ffffff', shadow: 'rgba(0,0,0,.16)', line: 'rgba(127,140,150,.26)' },
   };
-  // Paper and Sky draw the same white card now that there is no backdrop, so Paper reads as Light
-  const shareOpts = () => { const o = { ...SHARE_DEFAULTS, ...(S.settings.share || {}) }; if (o.look === 'paper') o.look = 'sky'; return o; };
+  // The card is Light or Dark; Paper drew the same white card, so it reads as Light
+  const shareOpts = () => { const o = { ...SHARE_DEFAULTS, ...(S.settings.share || {}) }; if (o.look === 'paper') o.look = 'sky'; if (!SHARE_BGS[o.bg]) o.bg = 'sky'; return o; };
   const share = { trade: null, date: null, canvas: null };
 
   /** The starting balance that % amounts are measured against: the account, or every account added up. */
@@ -992,13 +1021,16 @@
 
   async function drawShareCard(canvas, kind, o) {
     const L = SHARE_LOOKS[o.look] || SHARE_LOOKS.sky;
-    const cw = 960, pad = 84, inner = cw - 2 * pad;
-    canvas.width = cw; canvas.height = 1200;
+    const W = 1080, H = 1920;
+    canvas.width = W; canvas.height = H;
     const ctx = canvas.getContext('2d');
+    drawShareBg(ctx, W, H, o.bg);
+    // the card floats in the story's safe area (clear of its header and reply bar)
+    const top = 250, bottom = 290, side = 60, cw = W - 2 * side, pad = 84, inner = cw - 2 * pad;
     const d = shareData(kind, o);
     const img = d && o.curve && d.shot && o.shot ? await loadImg(d.shot) : null;
     const icon = d ? await loadImg(ICON_URL) : null;
-    if (!d) { ctx.fillStyle = L.card; ctx.fillRect(0, 0, canvas.width, canvas.height); return null; }
+    if (!d) return null;
     const tone = (n) => (n > 0 ? L.gain : n < 0 ? L.loss : L.ink);
     const blocks = [];
     // text spacing: header lines, label to number to subline, stat label to value, note line height,
@@ -1110,12 +1142,20 @@
       ctx.fillStyle = L.ink; ctx.globalAlpha = 0.62; ctx.font = `400 31px ${FONT_UI}`; ctx.fillText(footTxt, x, y + T.footT);
       ctx.globalAlpha = 1;
     } });
-    // measure, then size the canvas to the card. Square corners: Instagram fills transparent pixels with black.
+    // measure, then fit the card into the safe area, a little above centre
     const natural = blocks.reduce((a, b) => a + b.h + b.gap, 0);
-    canvas.width = cw; canvas.height = Math.ceil(natural + pad * 2);
-    ctx.fillStyle = L.card; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    const avail = H - top - bottom;
+    const boxH = natural + pad * 2;
+    const scale = Math.min(1, avail / boxH);
+    const cy = top + (avail - boxH * scale) / 2.1;
+    ctx.save();
+    ctx.translate(W / 2, cy); ctx.scale(scale, scale); ctx.translate(-W / 2, 0);
+    ctx.save(); ctx.shadowColor = L.shadow; ctx.shadowBlur = 90; ctx.shadowOffsetY = 36;
+    ctx.fillStyle = L.card; rrect(ctx, side, 0, cw, boxH, 72); ctx.fill(); ctx.restore();
+    if (o.look !== 'night') { ctx.strokeStyle = 'rgba(15,35,55,.07)'; ctx.lineWidth = 2; rrect(ctx, side, 0, cw, boxH, 72); ctx.stroke(); }
     let y = pad;
-    blocks.forEach((b) => { y += b.gap; b.draw(pad, y, b.h); y += b.h; });
+    blocks.forEach((b) => { y += b.gap; b.draw(side + pad, y, b.h); y += b.h; });
+    ctx.restore();
     return d;
   }
 
@@ -1139,6 +1179,7 @@
           ${seg('kind', 'Card', [['day', (share.date || (todayTrades().length ? todayStr() : lastTradeDay() || todayStr())) === todayStr() ? 'Today' : 'Day'], ['all', 'All time'], ['trade', 'Trade']])}
           ${seg('amt', 'Amounts', [['usd', 'Dollars'], ['pct', 'Percent'], ['r', 'R']])}
           ${seg('look', 'Look', [['sky', 'Light'], ['night', 'Dark']])}
+          <div class="f"><span class="lbl" id="sh-bg-l">Background</span><div class="sh-bgs" role="group" aria-labelledby="sh-bg-l">${Object.entries(SHARE_BGS).map(([k, b]) => `<button type="button" class="sh-bg" data-share-bg="${k}" aria-pressed="${o.bg === k}" aria-label="${b.name}" title="${b.name}" style="background:${b.css}"></button>`).join('')}</div></div>
           <div class="f"><span class="lbl">Show</span><div class="sh-chks">
             ${chk('curve', 'Curve or chart')}${chk('stats', 'Stats')}${chk('acct', 'Account name')}${chk('note', 'Trade note', 'sh-note-w')}
           </div></div>
@@ -1149,8 +1190,8 @@
       `<button class="btn" type="button" data-act="share-save">Save image</button>${navigator.clipboard && window.ClipboardItem ? '<button class="btn" type="button" data-act="share-copy">Copy</button>' : ''}<span class="spacer"></span><button class="btn primary" type="button" data-act="share-go">Share…</button>`);
     share.canvas = $('#share-canvas');
     const body = $('#sheet-body');
-    $$('[data-share-kind],[data-share-amt],[data-share-look]', body).forEach((b) => b.addEventListener('click', () => {
-      const k = ['kind', 'amt', 'look', 'size'].find((n) => b.dataset[`share${n[0].toUpperCase()}${n.slice(1)}`] !== undefined);
+    $$('[data-share-kind],[data-share-amt],[data-share-look],[data-share-bg]', body).forEach((b) => b.addEventListener('click', () => {
+      const k = ['kind', 'amt', 'look', 'bg'].find((n) => b.dataset[`share${n[0].toUpperCase()}${n.slice(1)}`] !== undefined);
       S.settings.share[k] = b.dataset[`share${k[0].toUpperCase()}${k.slice(1)}`];
       $$(`[data-share-${k}]`, body).forEach((x) => x.setAttribute('aria-pressed', x === b));
       redrawShare();
