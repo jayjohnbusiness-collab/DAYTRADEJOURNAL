@@ -45,7 +45,7 @@
     { id: 'paper', label: 'Paper', light: ['paper-texture'], dark: ['dark-horizon-glow'] },
     { id: 'ambient', label: 'Ambient (animated)', light: null, dark: null },
   ];
-  const DEFAULT_PRESET = 'lime';
+  const DEFAULT_PRESET = 'ombre';
 
   const kebab = (k) => k.replace(/^Webkit/, '-webkit-').replace(/[A-Z]/g, (c) => '-' + c.toLowerCase());
   const FALLBACK_BASE = { light: '#ffffff', dark: '#020617' };
