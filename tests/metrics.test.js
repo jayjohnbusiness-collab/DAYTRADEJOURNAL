@@ -153,3 +153,47 @@ test('autoGrades scores process, not profit', () => {
   assert.equal(g2.get('d2').reasons.length, 1); // the lockout's broke-plan mark isn't counted twice
   assert.equal(g2.get('d2').grade, 'C'); // 70 is under the custom B cutoff of 75
 });
+
+test('exitQuality: share of the move kept, gave-backs and MAE in R', () => {
+  const b = { direction: 'LONG', entry: 100, units: 10, multiplier: 1, riskDollars: 20 }; // risk 2 points
+  const trades = [
+    T({ ...b, exit: 106, pnl: 60, mae: 1, mfe: 8 }),   // kept 6 of 8
+    T({ ...b, exit: 102, pnl: 20, mae: 0.5, mfe: 8 }), // kept 2 of 8
+    T({ ...b, exit: 99, pnl: -10, mae: 1.5, mfe: 3 }), // was +1.5R, closed red
+    T({ ...b, exit: 97, pnl: -30, mae: 3, mfe: 0 }),   // went 1.5R against: past the stop
+    T({ ...b, exit: 101, pnl: 10 }),                   // no MAE/MFE: ignored
+  ];
+  const q = M.exitQuality(trades);
+  assert.equal(q.tracked, 4);
+  assert.equal(q.winners.count, 2);
+  assert.equal(q.winners.captured, 0.5);
+  assert.deepEqual(q.gaveBack, { count: 1, net: -10 });
+  assert.equal(q.losers.count, 2);
+  assert.equal(q.losers.maeR, 1.125);
+  assert.equal(q.losers.beyond, 1);
+});
+
+test('mergeJournal keeps both sides and the newer copy of an edited trade', () => {
+  const local = {
+    trades: [{ id: 'a', pnl: 1, createdAt: '2026-12-01T10:00' }, { id: 'b', pnl: 2, createdAt: '2026-12-01T10:00', history: [{ at: '2026-12-03T09:00' }] }],
+    settings: { accounts: [{ id: 'main', name: 'Main', cash: [{ id: 'c1', amount: 100 }] }], strategies: ['ORB'], playbook: { ORB: { rules: 'mine' } } },
+    dayNotes: { '2026-12-01': 'Phone note' }, plans: {}, reviews: {}, prefs: {}, recaps: {},
+  };
+  const incoming = {
+    trades: [{ id: 'a', pnl: 9, createdAt: '2026-12-01T10:00', history: [{ at: '2026-12-02T09:00' }] }, { id: 'b', pnl: 8, createdAt: '2026-12-01T10:00' }, { id: 'c', pnl: 3 }],
+    settings: { accounts: [{ id: 'main', name: 'Main', cash: [{ id: 'c1', amount: 100 }, { id: 'c2', amount: 50 }] }, { id: 'apex', name: 'Apex' }], strategies: ['VWAP'], playbook: { ORB: { rules: 'theirs' }, VWAP: { rules: 'v' } } },
+    dayNotes: { '2026-12-01': 'Laptop note', '2026-12-02': 'Only here' }, recaps: { '2026-12-02': { text: 'x' } },
+  };
+  const m = M.mergeJournal(local, incoming);
+  assert.equal(m.added, 1);
+  assert.equal(m.updated, 1);
+  const by = Object.fromEntries(m.trades.map((t) => [t.id, t.pnl]));
+  assert.deepEqual(by, { a: 9, b: 2, c: 3 });
+  assert.deepEqual(m.settings.accounts.map((a) => a.id), ['main', 'apex']);
+  assert.deepEqual(m.settings.accounts[0].cash.map((c) => c.id), ['c1', 'c2']);
+  assert.deepEqual(m.settings.strategies, ['ORB', 'VWAP']);
+  assert.equal(m.settings.playbook.ORB.rules, 'mine');
+  assert.equal(m.dayNotes['2026-12-01'], 'Phone note\n\nLaptop note');
+  assert.equal(m.dayNotes['2026-12-02'], 'Only here');
+  assert.ok(m.recaps['2026-12-02']);
+});

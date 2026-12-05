@@ -748,3 +748,83 @@ kbd { font-family: var(--font-num); font-size: 0.6875rem; line-height: 1; paddin
 .app-row p { font-size: 0.8125rem; color: var(--ink-2); max-width: 46ch; }
 /* Installed app: respect the status bar area on phones */
 @media (display-mode: standalone) { .pane-inner { padding-top: max(28px, env(safe-area-inset-top, 0px)); } }
+
+/* ---------- Day wrap-up ---------- */
+.recap textarea { resize: vertical; min-height: 64px; }
+.recap-form { display: flex; flex-direction: column; gap: 8px; }
+.recap-form label { font-weight: 600; font-size: 0.9375rem; }
+.recap-saved { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.recap-saved .lbl-s { font-size: 0.8125rem; color: var(--ink-3); }
+.recap-saved .note { color: var(--ink-2); white-space: pre-wrap; padding-left: 12px; border-left: 2px solid var(--line-strong); }
+
+/* ---------- Payouts and fees ---------- */
+.cash-list { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+.cash-row { display: grid; grid-template-columns: 7.5em minmax(0, 1fr) auto 36px; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.cash-row > span.num { color: var(--ink-3); font-size: 0.8125rem; }
+.cash-t { display: flex; flex-direction: column; min-width: 0; }
+.cash-t small { color: var(--ink-3); font-size: 0.8125rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cash-row > b { font-family: var(--font-num); font-weight: 500; }
+.cash-row .gain { color: var(--gain); } .cash-row .loss { color: var(--loss); }
+
+/* ---------- Restore: merge or replace ---------- */
+.choice { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.choice-btn { text-align: left; display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border-radius: 14px; border: 1px solid var(--line-strong); background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.choice-btn:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.choice-btn:focus-visible { outline: 2px solid var(--accent, var(--ink)); outline-offset: 2px; }
+.choice-btn span { color: var(--ink-2); font-size: 0.8125rem; }
+.choice-btn.danger b { color: var(--loss); }
+
+/* ---------- Exits (MAE / MFE) ---------- */
+.xrows { display: flex; flex-direction: column; gap: 10px; }
+.xrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.xrow > span { color: var(--ink-2); }
+.xrow > b { font-family: var(--font-num); font-weight: 500; font-size: 1.125rem; text-align: right; }
+.xrow > b.loss { color: var(--loss); }
+.xrow > small { grid-column: 1 / -1; color: var(--ink-3); font-size: 0.8125rem; }
+
+/* ---------- Monthly report ---------- */
+.report-btn { margin-left: auto; }
+.report-bar { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+.report-bar .field { max-width: 200px; }
+.report-preview { border-radius: 14px; overflow: hidden; isolation: isolate; background: #fff; box-shadow: inset 0 0 0 1px var(--line-strong); }
+.report { --rp-ink: #101318; --rp-2: #4a515c; --rp-3: #6b7380; --rp-line: #e2e5ea; color: var(--rp-ink); background: #fff; padding: 28px; font-size: 13px; line-height: 1.45; display: flex; flex-direction: column; gap: 18px; color-scheme: light; }
+.report h1 { font-size: 26px; letter-spacing: -0.02em; margin: 2px 0; color: var(--rp-ink); }
+.report h2 { font-size: 13px; text-transform: none; font-weight: 600; color: var(--rp-ink); margin: 0 0 8px; }
+.rp-eyebrow, .rp-sub, .rp-foot, .rp-empty { color: var(--rp-3); margin: 0; }
+.rp-foot { font-size: 11px; border-top: 1px solid var(--rp-line); padding-top: 10px; }
+.rp-kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; background: var(--rp-line); border: 1px solid var(--rp-line); border-radius: 10px; overflow: hidden; }
+.rp-kpi { background: #fff; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; }
+.rp-kpi span { color: var(--rp-3); font-size: 11px; }
+.rp-kpi b { font-family: var(--font-num); font-weight: 600; font-size: 20px; letter-spacing: -0.02em; color: var(--rp-ink); }
+.rp-kpi em { font-style: normal; color: var(--rp-3); font-size: 11px; }
+.report .rp-gain { color: #14804a !important; } .report .rp-loss { color: #c02a2a !important; }
+.rp-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+.rp-two:empty { display: none; }
+.rp-cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
+.rp-dow { color: var(--rp-3); font-size: 10px; text-align: center; }
+.rp-cell { border: 1px solid var(--rp-line); border-radius: 5px; min-height: 36px; padding: 2px 4px; display: flex; flex-direction: column; justify-content: space-between; }
+.rp-cell span { font-size: 9px; color: var(--rp-3); }
+.rp-cell b { font-family: var(--font-num); font-size: 10px; white-space: nowrap; letter-spacing: -0.03em; font-weight: 600; text-align: right; }
+.rp-g { background: #e7f5ec; } .rp-g b { color: #14804a; }
+.rp-r { background: #fbe9e9; } .rp-r b { color: #c02a2a; }
+.rp-eq { width: 100%; height: auto; display: block; }
+.rp-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 16px; margin: 10px 0 0; }
+.rp-facts dt { color: var(--rp-3); font-size: 11px; }
+.rp-facts dd { margin: 0; font-family: var(--font-num); font-weight: 600; color: var(--rp-ink); }
+.report table { width: 100%; border-collapse: collapse; }
+.report th { text-align: left; font-weight: 500; color: var(--rp-3); font-size: 11px; border-bottom: 1px solid var(--rp-line); padding: 4px 0; }
+.report td { padding: 5px 0; border-bottom: 1px solid var(--rp-line); color: var(--rp-2); }
+.report .n { text-align: right; font-family: var(--font-num); white-space: nowrap; padding-left: 10px; }
+@media (max-width: 640px) { .report { padding: 18px; } .rp-two { grid-template-columns: 1fr; } .rp-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .cash-row { grid-template-columns: 5.5em minmax(0, 1fr) auto 36px; gap: 8px; } }
+#print-root { display: none; }
+@media print {
+  html.print-report body > *:not(#print-root) { display: none !important; }
+  html.print-report #print-root { display: block; }
+  html.print-report, html.print-report body { background: #fff !important; }
+  html.print-report .report { padding: 0; }
+  html.print-report .rp-two, html.print-report .rp-block { break-inside: avoid; }
+  @page { margin: 14mm; }
+}
+.cash-kpis .stat { padding: 4px 14px; }
+.cash-kpis .stat:first-child { padding-left: 0; }
+.cash-kpis .stat b { font-size: 1.25rem; overflow-wrap: anywhere; }

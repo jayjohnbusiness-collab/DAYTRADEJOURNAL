@@ -402,6 +402,69 @@
     return out;
   }
 
+  /**
+   * Exit quality from MAE/MFE, both in points measured from entry (how far the trade went
+   * against you, and in your favour, before you closed it). Only trades with both are used.
+   */
+  function exitQuality(trades) {
+    const list = trades.filter((t) => Number.isFinite(t.mae) && Number.isFinite(t.mfe) && t.mae >= 0 && t.mfe >= 0);
+    const riskPts = (t) => (num(t.riskDollars) > 0 && num(t.units) > 0 ? num(t.riskDollars) / (num(t.units) * (num(t.multiplier) || 1)) : null);
+    const winners = list.filter((t) => t.pnl > 0 && t.mfe > 0);
+    const captured = winners.map((t) => Math.max(0, Math.min(1, pointDiff(t.direction, t.entry, t.exit) / t.mfe)));
+    const gave = list.filter((t) => t.pnl <= 0 && riskPts(t) && t.mfe >= riskPts(t));
+    const losers = list.filter((t) => t.pnl < 0 && riskPts(t));
+    const maeR = losers.map((t) => t.mae / riskPts(t));
+    const avg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
+    return {
+      tracked: list.length,
+      winners: { count: winners.length, captured: avg(captured) },
+      gaveBack: { count: gave.length, net: round2(gave.reduce((a, t) => a + num(t.pnl), 0)) },
+      losers: { count: losers.length, maeR: avg(maeR), beyond: maeR.filter((r) => r > 1.05).length },
+    };
+  }
+
+  /**
+   * Merge a backup into this journal without losing either side.
+   * Trades match by id; when both have one, the more recently edited copy wins.
+   * Accounts, payouts, setups, notes, plans and reviews are combined; this journal wins ties.
+   */
+  function mergeJournal(local, incoming) {
+    const stamp = (t) => ((t.history && t.history.length && t.history[t.history.length - 1].at) || t.createdAt || '');
+    const byId = new Map(local.trades.map((t) => [String(t.id), t]));
+    let added = 0, updated = 0;
+    for (const t of incoming.trades || []) {
+      const k = String(t.id), mine = byId.get(k);
+      if (!mine) { byId.set(k, t); added++; } else if (stamp(t) > stamp(mine)) { byId.set(k, t); updated++; }
+    }
+    const ls = local.settings || {}, is = incoming.settings || {};
+    const union = (a, b) => [...new Set([...(a || []), ...(b || [])])];
+    const accounts = (ls.accounts || []).map((a) => {
+      const other = (is.accounts || []).find((b) => b.id === a.id);
+      if (!other || !other.cash) return a;
+      const ids = new Set((a.cash || []).map((c) => c.id));
+      return { ...a, cash: [...(a.cash || []), ...other.cash.filter((c) => !ids.has(c.id))] };
+    });
+    for (const b of is.accounts || []) if (!accounts.some((a) => a.id === b.id)) accounts.push(b);
+    const notes = { ...(local.dayNotes || {}) };
+    for (const [d, v] of Object.entries(incoming.dayNotes || {})) {
+      const m = notes[d];
+      notes[d] = !m || m.includes(v) ? (m || v) : v.includes(m) ? v : `${m}\n\n${v}`;
+    }
+    const keep = (a, b) => ({ ...(b || {}), ...(a || {}) });
+    return {
+      trades: [...byId.values()],
+      settings: {
+        ...ls, accounts: accounts.length ? accounts : ls.accounts,
+        playbook: keep(ls.playbook, is.playbook),
+        strategies: union(ls.strategies, is.strategies), mistakeTags: union(ls.mistakeTags, is.mistakeTags), rules: union(ls.rules, is.rules),
+      },
+      dayNotes: notes,
+      plans: keep(local.plans, incoming.plans), reviews: keep(local.reviews, incoming.reviews),
+      prefs: keep(local.prefs, incoming.prefs), recaps: keep(local.recaps, incoming.recaps),
+      added, updated,
+    };
+  }
+
   const fmtMoney = (n) => {
     const v = Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     return `${n < 0 ? '-' : n > 0 ? '+' : ''}$${v}`;
@@ -519,6 +582,6 @@
     pointDiff, grossPnl, netPnl, computeRisk, computeR, streaks, equityCurve, maxDrawdown,
     summarize, groupBy, byHour, byWeekday, hourLabel, primeWindow, dailyPnl, rDistribution,
     discipline, insights, fmtMoney, WEEKDAYS, RISKY_EMOTIONS,
-    setBreakeven, dayStreaks, monthGoals, autoGrades, AUTO_GRADE,
+    setBreakeven, dayStreaks, monthGoals, autoGrades, AUTO_GRADE, exitQuality, mergeJournal,
   };
 });

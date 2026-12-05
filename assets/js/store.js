@@ -15,6 +15,7 @@
     plans: 'zenith_plans_v1',
     reviews: 'zenith_reviews_v1',
     prefs: 'zenith_prefs_v1',
+    recaps: 'zenith_recaps_v1',
   };
 
   const DEFAULT_STRATEGIES = ['VWAP Reversal', 'Key Level Breakout', 'ORB (Opening Range)', 'ABCD Pattern', 'Flag Pullback'];
@@ -205,11 +206,11 @@
     parseBackup(text) {
       const data = JSON.parse(text);
       if (!data || !Array.isArray(data.trades)) throw new Error('Not a Zenith Journal backup file.');
-      return { trades: data.trades, settings: data.settings || {}, dayNotes: data.dayNotes || {}, plans: data.plans || {}, reviews: data.reviews || {}, prefs: data.prefs || {} };
+      return { trades: data.trades, settings: data.settings || {}, dayNotes: data.dayNotes || {}, plans: data.plans || {}, reviews: data.reviews || {}, prefs: data.prefs || {}, recaps: data.recaps || {} };
     },
 
     clearAll() {
-      [KEYS.trades, KEYS.settings, KEYS.dayNotes, KEYS.strategiesLegacy, KEYS.plans, KEYS.reviews, KEYS.prefs].forEach((k) => {
+      [KEYS.trades, KEYS.settings, KEYS.dayNotes, KEYS.strategiesLegacy, KEYS.plans, KEYS.reviews, KEYS.prefs, KEYS.recaps].forEach((k) => {
         try { localStorage.removeItem(k); } catch (e) { /* ignore */ }
       });
     },

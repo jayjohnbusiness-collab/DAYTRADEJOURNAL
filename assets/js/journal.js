@@ -63,12 +63,14 @@
     dayNotes: Store.loadDayNotes(),
     plans: Store.load('plans', {}),
     reviews: Store.load('reviews', {}),
+    recaps: Store.load('recaps', {}), // { date: { text, at } } end-of-day wrap-ups
+    recapOpen: false,
     prefs: Store.load('prefs', {}),
     view: 'today',
     range: 30,
     period: 7,
     sel: null, // Set of selected trade ids while selecting in the Journal
-    filters: { res: 'all', q: '', setup: '', side: '', from: '', to: '' },
+    filters: { res: 'all', q: '', setup: '', side: '', from: '', to: '', grade: '', acct: '' },
     dayLimit: 20,
     cal: (() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1); })(),
     sheet: null,
@@ -92,7 +94,17 @@
   /** Where a new trade goes: the active account, or the first one in the All view. */
   const newTradeAcct = () => (allMode() ? defaultAcct() : S.settings.activeAccount);
   const acctTrades = (id) => S._all.filter((t) => acctOf(t) === id);
-  const acctBalance = (a) => r2(M.num(a.startingBalance) + acctTrades(a.id).reduce((x, t) => x + t.pnl, 0));
+  /** Payouts, fees and deposits recorded on an account: { id, date, type, amount, note }. */
+  const cashOf = (a) => (a && Array.isArray(a.cash) ? a.cash : []);
+  const viewCash = () => (allMode() ? accounts().flatMap((a) => cashOf(a).map((c) => ({ ...c, acct: a.id }))) : cashOf(activeAcct()).map((c) => ({ ...c, acct: S.settings.activeAccount })));
+  function cashTotals(list) {
+    const sum = (type) => r2(list.filter((c) => c.type === type).reduce((x, c) => x + M.num(c.amount), 0));
+    const payouts = sum('payout'), fees = sum('fee'), deposits = sum('deposit');
+    return { payouts, fees, deposits, net: r2(payouts - fees) };
+  }
+  /** Balance = starting balance + trade P&L − payouts + deposits. Fees are paid separately, so they don't move it. */
+  const acctBalance = (a) => { const c = cashTotals(cashOf(a)); return r2(M.num(a.startingBalance) + acctTrades(a.id).reduce((x, t) => x + t.pnl, 0) - c.payouts + c.deposits); };
+  const viewBalance = () => (allMode() ? r2(accounts().reduce((x, a) => x + acctBalance(a), 0)) : acctBalance(activeAcct()));
 
   let view = { src: null, id: null, list: [] };
   Object.defineProperty(S, 'trades', {
@@ -188,6 +200,7 @@
   const weekTrades = () => S.trades.filter((t) => t.date >= weekStart());
   const savePlans = () => Store.save('plans', S.plans);
   const saveReviews = () => Store.save('reviews', S.reviews);
+  const saveRecaps = () => Store.save('recaps', S.recaps);
   const savePrefs = () => Store.save('prefs', S.prefs);
 
   /** Today is locked once the loss limit or the plan's max trades is reached. */
@@ -419,10 +432,11 @@
     $('#hero-label').innerHTML = lk.locked ? '<svg class="icon"><use href="#i-lock"/></svg>Done for today' : 'Net P&amp;L today';
     $('#today-sub').innerHTML = lk.locked
       ? `${esc(lk.reason)} <button type="button" class="link" data-act="today-journal">Write today's journal</button>`
-      : esc(tl.length ? `${plural(tl.length, 'trade')} · ${s.wins} won, ${s.losses} lost` : 'No trades yet today');
+      : tl.length ? `${esc(`${plural(tl.length, 'trade')} · ${s.wins} won, ${s.losses} lost`)}${recapDue() ? '' : ' <button type="button" class="link" data-act="recap-open">Wrap up the day</button>'}` : 'No trades yet today';
     $$('[data-act="log"]').forEach((b) => b.classList.toggle('locked', lk.locked));
     renderPlan();
     renderProp();
+    renderRecap();
     $('#limit-fill').style.width = `${used}%`;
     $('#limit-fill').className = used >= 100 ? 'loss' : used >= 50 ? 'warn' : '';
     $('#limit-bar').setAttribute('aria-valuenow', used.toFixed(0));
@@ -475,9 +489,68 @@
       if (f.side && t.direction !== f.side) return false;
       if (f.from && t.date < f.from) return false;
       if (f.to && t.date > f.to) return false;
+      if (f.acct && allMode() && acctOf(t) !== f.acct) return false;
+      if (f.grade) {
+        const g = gradeOf(t);
+        if (f.grade === 'none' ? g : !g) return false;
+        if (f.grade === 'auto' && !g.auto) return false;
+        if (f.grade === 'mine' && g.auto) return false;
+        if (GRADES.includes(f.grade) && g.grade !== f.grade) return false;
+      }
       if (q && !`${t.ticker} ${t.setup} ${t.notes || ''} ${t.emotion} ${(t.mistakes || []).join(' ')}`.toLowerCase().includes(q)) return false;
       return true;
     });
+  }
+
+  /** Hour in New York, so "after the close" means 4pm ET wherever you are. */
+  const nyHour = () => { try { return Number(new Intl.DateTimeFormat('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: 'America/New_York' }).format(new Date())); } catch (e) { return new Date().getHours(); } };
+  /** The wrap-up shows once there are trades today and the day is over: after 4pm ET, once locked out, or when asked. */
+  const recapDue = () => todayTrades().length > 0 && (!!S.recaps[todayStr()] || S.recapOpen || nyHour() >= 16 || lockState().locked);
+
+  function renderRecap() {
+    const el = $('#recap');
+    if (!recapDue()) { el.hidden = true; el.innerHTML = ''; return; }
+    el.hidden = false;
+    const d = todayStr();
+    const tl = todayTrades();
+    const net = r2(tl.reduce((a, t) => a + t.pnl, 0));
+    const s = summary(tl);
+    const plan = S.plans[d];
+    const broke = tl.filter((t) => t.planStatus === 'broke').length;
+    const limit = M.num(S.settings.dailyLossLimit);
+    const hitLimit = limit > 0 && net <= -limit;
+    const gr = { A: 0, B: 0, C: 0 };
+    tl.forEach((t) => { const g = gradeOf(t); if (g) gr[g.grade]++; });
+    const graded = gr.A + gr.B + gr.C;
+    const st = streaksNow();
+    const q = broke || hitLimit ? 'What pulled you off the plan, and what will stop it tomorrow?' : net < 0 ? 'What would have saved this day?' : 'What did you do well that you\'ll repeat tomorrow?';
+    const saved = S.recaps[d];
+    el.innerHTML = `
+      <div class="plan-h"><div><h2>Day wrap-up</h2><p class="muted">${esc(fmtDay(d, { weekday: 'long', month: 'long', day: 'numeric' }))} · two minutes before you close the charts.</p></div></div>
+      <div class="prop-grid goals-grid">
+        <div><span class="k">P&amp;L</span><b class="${cls(net)}">${money(net)}</b><small>${plural(tl.length, 'trade')} · ${s.wins} won, ${s.losses} lost</small></div>
+        <div><span class="k">Plan</span><b class="${broke ? 'loss' : ''}">${plan && plan.maxTrades ? `${tl.length} / ${plan.maxTrades}` : plan ? 'Set' : 'No plan'}</b><small>${broke ? `${plural(broke, 'trade')} broke it` : plan ? 'Every trade followed it' : 'Set one tomorrow before the open'}</small></div>
+        <div><span class="k">Grades</span><b>${graded ? GRADES.filter((g) => gr[g]).map((g) => `${gr[g]}${g}`).join(' ') : '—'}</b><small>${gr.C ? `${plural(gr.C, 'C trade')} to review` : graded ? 'No C trades' : 'No grades yet'}</small></div>
+        <div><span class="k">Rules</span><b class="${hitLimit ? 'loss' : ''}">${hitLimit ? 'Limit hit' : limit > 0 ? 'Under limit' : '—'}</b><small>Plan streak ${plural(st.plan.current, 'day')}</small></div>
+      </div>
+      ${saved ? `<div class="recap-saved"><p class="lbl-s">${esc(saved.q || 'Your note')}</p><p class="note">${esc(saved.text)}</p><button type="button" class="link" data-act="recap-edit">Edit</button></div>`
+        : `<form class="recap-form" id="recap-form" novalidate><label for="rc-text">${esc(q)}</label><textarea id="rc-text" class="field" rows="2" placeholder="One or two sentences. It's saved to today's journal entry."></textarea><div><button class="btn primary" type="button" data-act="recap-save">Save wrap-up</button></div></form>`}`;
+    const f = $('#recap-form');
+    if (f) { f.dataset.q = q; f.addEventListener('submit', (e) => { e.preventDefault(); saveRecap(); }); }
+  }
+  function saveRecap() {
+    const d = todayStr();
+    const text = $('#rc-text').value.trim();
+    if (!text) { $('#rc-text').focus(); return; }
+    const q = $('#recap-form').dataset.q;
+    const prev = S.recaps[d];
+    const line = (t) => `Wrap-up: ${t}`;
+    let note = S.dayNotes[d] || '';
+    note = prev && note.includes(line(prev.text)) ? note.replace(line(prev.text), line(text)) : `${note ? `${note}\n\n` : ''}${line(text)}`;
+    S.recaps[d] = { text, q, at: new Date().toISOString() };
+    S.dayNotes[d] = note;
+    if (!saveRecaps() || !Store.saveDayNotes(S.dayNotes)) { toast('Could not save. Browser storage is full.', 'warn'); return; }
+    renderRecap(); toast('Wrap-up saved to today\'s journal');
   }
 
   /** Plan-kept and green-day streaks for the current account. */
@@ -557,12 +630,18 @@
     const worst = days.reduce((a, b) => (b[1] < a[1] ? b : a));
     const day = (d) => fmtDay(d, { month: 'short', day: 'numeric', year: 'numeric' });
     $('#at-sub').innerHTML = `${plural(s.count, 'trade')} since ${esc(day(first))} · ${s.winRate.toFixed(0)}% win rate <button type="button" class="link" data-act="alltime-insights">All-time insights</button>`;
-    const fact = (label, value, note, tone) => `<div><dt>${label}</dt><dd><b class="num ${tone || ''}">${value}</b>${note ? `<span>${esc(note)}</span>` : ''}</dd></div>`;
+    const fact = (label, value, note, tone, html) => `<div><dt>${label}</dt><dd><b class="num ${tone || ''}">${value}</b>${note ? `<span>${html ? note : esc(note)}</span>` : ''}</dd></div>`;
+    const cash = cashTotals(viewCash());
+    const cashFacts = cash.payouts || cash.fees || cash.deposits ? [
+      fact('Paid out', money(cash.payouts, false), `<button type="button" class="link" data-act="cash">Payouts and fees</button>`, cash.payouts ? 'gain' : '', true),
+      fact('Fees paid', money(cash.fees, false), `net ${money(cash.net)} after fees`, '', false),
+    ] : [];
     $('#at-facts').innerHTML = [
-      fact('Account balance', money(M.num(S.settings.startingBalance) + net, false), `from ${money(M.num(S.settings.startingBalance), false)}`),
+      fact('Account balance', money(viewBalance(), false), `from ${money(M.num(S.settings.startingBalance), false)}${cash.payouts ? ` · after ${money(cash.payouts, false)} paid out` : ''}`),
       fact('Best day', money(best[1]), best[1] > 0 ? day(best[0]) : 'No green day yet', cls(best[1])),
       fact('Worst day', money(worst[1]), worst[1] < 0 ? day(worst[0]) : 'No red day yet', cls(worst[1])),
       fact('Max drawdown', s.drawdown.amount ? `−${money(s.drawdown.amount, false)}` : money(0, false), 'peak to trough', s.drawdown.amount ? 'loss' : ''),
+      ...cashFacts,
     ].join('');
   }
 
@@ -571,7 +650,12 @@
     $('#f-setup').innerHTML = `<option value="">All setups</option>${setups.map((s) => `<option${s === S.filters.setup ? ' selected' : ''}>${esc(s)}</option>`).join('')}`;
     const list = journalList();
     const s = summary(list);
-    const active = ['setup', 'side', 'from', 'to'].filter((k) => S.filters[k]).length;
+    if (!allMode()) S.filters.acct = '';
+    const fa = $('#f-acct');
+    fa.hidden = !(allMode() && multiAcct());
+    fa.innerHTML = `<option value="">All accounts</option>${accounts().map((a) => `<option value="${esc(a.id)}"${a.id === S.filters.acct ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}`;
+    $('#f-grade').value = S.filters.grade;
+    const active = ['setup', 'side', 'from', 'to', 'grade', 'acct'].filter((k) => S.filters[k]).length;
     $('#filters-count').textContent = active ? String(active) : '';
     $('#journal-sub').innerHTML = `${plural(list.length, 'trade')} · <span class="num ${cls(s.net)}">${money(s.net)}</span>`;
     const byDay = new Map();
@@ -698,6 +782,102 @@
         latest && !latest.startsWith(prefix) ? ['cal-latest', `Go to ${new Date(latest + 'T12:00').toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}`] : ['import', 'Import CSV']]);
   }
 
+  // ---------------------------------------------------------------- monthly report (print / PDF)
+  /** A self-contained report for one month: no glass, no theme variables, so it prints the same in light and dark. */
+  function reportHTML(ym) {
+    const [y, mo] = ym.split('-').map(Number);
+    const monthName = new Date(y, mo - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+    const list = sorted(S.trades.filter((t) => t.date.startsWith(ym)));
+    const who = allMode() ? 'All accounts' : S.settings.accountName;
+    const head = `<header class="rp-head"><div><p class="rp-eyebrow">Zenith Journal · monthly report</p><h1>${esc(monthName)}</h1><p class="rp-sub">${esc(who)} · printed ${esc(fmtDay(todayStr(), { month: 'short', day: 'numeric', year: 'numeric' }))}</p></div></header>`;
+    if (!list.length) return `<article class="report">${head}<p class="rp-empty">No trades in ${esc(monthName)}.</p></article>`;
+    const s = summary(list);
+    const tone = (n) => (n > 0 ? 'rp-gain' : n < 0 ? 'rp-loss' : '');
+    const pf = s.profitFactor === Infinity ? '∞' : s.profitFactor.toFixed(2);
+    const daily = M.dailyPnl(list);
+    const days = Object.entries(daily);
+    const green = days.filter(([, v]) => v.net > 0).length;
+    const kpi = (l, v, e, t) => `<div class="rp-kpi"><span>${l}</span><b class="${t || ''}">${v}</b><em>${e}</em></div>`;
+    const kpis = [
+      kpi('Net P&amp;L', money(s.net), `${plural(s.count, 'trade')} · fees ${money(s.fees, false)}`, tone(s.net)),
+      kpi('Win rate', `${s.winRate.toFixed(0)}%`, `${s.wins} won · ${s.losses} lost`),
+      kpi('Profit factor', pf, `avg win ${money(s.wins ? s.grossWin / s.wins : 0, false)}`),
+      kpi('Green days', `${green} / ${days.length}`, `best ${money(Math.max(...days.map(([, v]) => v.net)))}`),
+      kpi('Avg R', s.avgR === null ? '—' : `${s.avgR >= 0 ? '+' : '−'}${Math.abs(s.avgR).toFixed(2)}R`, s.rCount ? `${s.rCount} with a stop` : 'no stops logged'),
+      kpi('Max drawdown', s.drawdown.amount ? `−${money(s.drawdown.amount, false)}` : money(0, false), 'peak to trough', s.drawdown.amount ? 'rp-loss' : ''),
+    ].join('');
+    // calendar
+    const first = new Date(y, mo - 1, 1).getDay(), dim = new Date(y, mo, 0).getDate();
+    let cal = ['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d) => `<div class="rp-dow">${d}</div>`).join('');
+    for (let i = 0; i < first; i++) cal += '<div></div>';
+    for (let d = 1; d <= dim; d++) {
+      const k = `${ym}-${pad(d)}`, v = daily[k];
+      cal += `<div class="rp-cell${v ? ` ${v.net >= 0 ? 'rp-g' : 'rp-r'}` : ''}"><span>${d}</span>${v ? `<b>${short(v.net)}</b>` : ''}</div>`;
+    }
+    // equity
+    const pts = [0]; let cum = 0; list.forEach((t) => { cum += t.pnl; pts.push(r2(cum)); });
+    const W = 640, H = 150, mn = Math.min(0, ...pts), mx = Math.max(0, ...pts), sp = mx - mn || 1;
+    const X = (i) => (i / Math.max(1, pts.length - 1)) * W, Y = (v) => 8 + (1 - (v - mn) / sp) * (H - 16);
+    const eq = `<svg class="rp-eq" viewBox="-6 0 ${W + 12} ${H}" role="img" aria-label="Equity curve for ${esc(monthName)}, ending at ${money(s.net)}"><line x1="0" x2="${W}" y1="${Y(0)}" y2="${Y(0)}" stroke="#c9ced6" stroke-dasharray="3 4"/><path d="${pts.map((v, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join('')}" fill="none" stroke="${s.net >= 0 ? '#14804a' : '#c02a2a'}" stroke-width="2" stroke-linejoin="round"/></svg>`;
+    // setups and grades
+    const rows = (arr) => arr.map(([a, b, c, t]) => `<tr><td>${a}</td><td class="n">${b}</td><td class="n ${t || ''}">${c}</td></tr>`).join('');
+    const setups = M.groupBy(list, (t) => t.setup || 'No setup').sort((a, b) => b.net - a.net).slice(0, 6)
+      .map((r) => [esc(r.key), `${r.count} · ${Math.round(r.winRate)}%`, money(r.net), tone(r.net)]);
+    const gr = GRADES.map((g) => { const l = list.filter((t) => { const x = gradeOf(t); return x && x.grade === g; }); return [`Grade ${g}`, plural(l.length, 'trade'), money(r2(l.reduce((a, t) => a + t.pnl, 0))), tone(l.reduce((a, t) => a + t.pnl, 0))]; }).filter((r) => r[1] !== '0 trades');
+    const byPnl = [...list].sort((a, b) => b.pnl - a.pnl);
+    const tr = (t) => [`${esc(fmtDay(t.date, { month: 'short', day: 'numeric' }))} · ${esc(t.ticker)} ${t.direction === 'LONG' ? 'long' : 'short'}`, esc(t.setup || '—'), money(t.pnl), tone(t.pnl)];
+    const best = byPnl.slice(0, 3).filter((t) => t.pnl > 0).map(tr), worst = byPnl.slice(-3).reverse().filter((t) => t.pnl < 0).map(tr);
+    // goals, streaks, cash, exits
+    const goal = M.monthGoals(S.trades, ym, S.settings.goals || {}, todayStr());
+    const cash = cashTotals(viewCash().filter((c) => c.date.startsWith(ym)));
+    const ex = M.exitQuality(list);
+    const facts = [
+      goal.target > 0 ? ['Profit goal', `${Math.round(goal.progress * 100)}% of ${money(goal.target, false)}`, goal.reached ? 'rp-gain' : ''] : null,
+      goal.maxRed > 0 ? ['Red days', `${goal.red} of ${goal.maxRed} allowed`, goal.overRed ? 'rp-loss' : ''] : null,
+      ['Broke plan', plural(list.filter((t) => t.planStatus === 'broke').length, 'trade'), ''],
+      ['Mistakes tagged', plural(list.filter((t) => (t.mistakes || []).length).length, 'trade'), ''],
+      cash.payouts ? ['Paid out', money(cash.payouts, false), 'rp-gain'] : null,
+      cash.fees ? ['Fees paid', money(cash.fees, false), ''] : null,
+      ex.tracked && ex.winners.captured !== null ? ['Move kept on winners', `${Math.round(ex.winners.captured * 100)}%`, ''] : null,
+    ].filter(Boolean).map(([l, v, t]) => `<div><dt>${l}</dt><dd class="${t}">${v}</dd></div>`).join('');
+    const tbl = (title, cols, body) => body.length ? `<section class="rp-block"><h2>${title}</h2><table><thead><tr>${cols.map((c, i) => `<th${i ? ' class="n"' : ''}>${c}</th>`).join('')}</tr></thead><tbody>${rows(body)}</tbody></table></section>` : '';
+    return `<article class="report">${head}
+      <div class="rp-kpis">${kpis}</div>
+      <div class="rp-two">
+        <section class="rp-block"><h2>Calendar</h2><div class="rp-cal">${cal}</div></section>
+        <section class="rp-block"><h2>Equity</h2>${eq}<dl class="rp-facts">${facts}</dl></section>
+      </div>
+      <div class="rp-two">
+        ${tbl('Setups', ['Setup', 'Trades · win', 'Net'], setups)}
+        ${tbl('Grades', ['Grade', 'Trades', 'Net'], gr)}
+      </div>
+      <div class="rp-two">
+        ${tbl('Best trades', ['Trade', 'Setup', 'P&amp;L'], best)}
+        ${tbl('Worst trades', ['Trade', 'Setup', 'P&amp;L'], worst)}
+      </div>
+      <p class="rp-foot">Win rate ${S.settings.breakeven === 'win' ? 'counts $0 trades as wins' : S.settings.breakeven === 'loss' ? 'counts $0 trades as losses' : 'leaves $0 trades out'}. Generated by Zenith Journal from data stored in this browser.</p>
+    </article>`;
+  }
+  function showReport(ym) {
+    const m = ym || `${S.cal.getFullYear()}-${pad(S.cal.getMonth() + 1)}`;
+    openSheet('report', 'Monthly report', `
+      <div class="report-bar"><label for="rp-month" class="lbl">Month</label><input id="rp-month" class="field num" type="month" value="${m}" max="${todayStr().slice(0, 7)}"></div>
+      <div class="report-preview" id="rp-preview">${reportHTML(m)}</div>`,
+      '<button class="btn" type="button" data-act="close">Close</button><button class="btn primary" type="button" data-act="report-print">Print or save as PDF</button>');
+    $('#rp-month').addEventListener('change', (e) => { if (/^\d{4}-\d{2}$/.test(e.target.value)) $('#rp-preview').innerHTML = reportHTML(e.target.value); });
+  }
+  function printReport() {
+    const m = $('#rp-month') ? $('#rp-month').value : `${S.cal.getFullYear()}-${pad(S.cal.getMonth() + 1)}`;
+    let root = $('#print-root');
+    if (!root) { root = document.createElement('div'); root.id = 'print-root'; document.body.appendChild(root); }
+    root.innerHTML = reportHTML(m);
+    const html = document.documentElement;
+    const done = () => { html.classList.remove('print-report'); root.innerHTML = ''; window.removeEventListener('afterprint', done); };
+    html.classList.add('print-report');
+    window.addEventListener('afterprint', done);
+    window.print();
+  }
+
   // ---------------------------------------------------------------- insights
   function renderInsights() {
     const list = S.period === 7 ? weekTrades() : since(S.period);
@@ -760,10 +940,30 @@
     $('#ins-syms').innerHTML = divRows(symRows, (r) => r.key);
     $('#ins-sym-lede').innerHTML = syms.length ? `Best: <b>${esc(syms[0].key)}</b>. Worst: <b>${esc(syms[syms.length - 1].key)}</b>.` : '';
 
+    renderExits(list);
     const mis = M.groupBy(list, (t) => t.mistakes || []).sort((a, b) => a.net - b.net);
     $('#ins-mis').innerHTML = divRows(mis, (r) => r.key,
       list.length ? emptyCta('No mistakes tagged in this period. Tag them when you log or edit a trade.') : null);
     $('#ins-mis-lede').innerHTML = mis.length ? `<b>${esc(mis[0].key)}</b> is your most expensive habit.` : '';
+  }
+
+  /** Insights: how well exits use the move, from MAE/MFE. */
+  function renderExits(list) {
+    const q = M.exitQuality(list);
+    const lede = $('#ins-exit-lede'), el = $('#ins-exits');
+    if (!q.tracked) {
+      lede.textContent = '';
+      el.innerHTML = list.length ? emptyCta('Add "most against" and "most in favour" (in points) when you log a trade, or type "mae 4 mfe 12" in quick entry.', [['log', 'Log trade']]) : '<p class="muted small">No trades in this period.</p>';
+      return;
+    }
+    const pctTxt = (v) => (v === null ? '—' : `${Math.round(v * 100)}%`);
+    lede.innerHTML = q.winners.captured !== null ? `Winners kept <b>${pctTxt(q.winners.captured)}</b> of their best move.` : '';
+    const row = (label, value, note, tone) => `<div class="xrow"><span>${label}</span><b class="num ${tone || ''}">${value}</b><small>${note}</small></div>`;
+    el.innerHTML = [
+      row('Move kept on winners', pctTxt(q.winners.captured), q.winners.count ? `average of ${plural(q.winners.count, 'winner')}; under 50% means exits are early` : 'no winners tracked', q.winners.captured !== null && q.winners.captured < 0.5 ? 'loss' : ''),
+      row('Green, then closed red', String(q.gaveBack.count), q.gaveBack.count ? `trades that were 1R up and still lost · ${money(q.gaveBack.net)}` : 'none: good trade management', q.gaveBack.count ? 'loss' : ''),
+      row('Heat on losers', q.losers.maeR === null ? '—' : `${q.losers.maeR.toFixed(2)}R`, q.losers.count ? `${plural(q.losers.beyond, 'loser')} went past the stop` : 'needs a stop on losing trades', q.losers.beyond ? 'loss' : ''),
+    ].join('') + `<p class="muted small">${plural(q.tracked, 'trade')} of ${list.length} have MAE and MFE.</p>`;
   }
 
   // ---------------------------------------------------------------- plan, lockout, weekly review
@@ -859,7 +1059,7 @@
   const VIEWS = ['today', 'journal', 'calendar', 'insights'];
   function render() {
     $('#acct-name').textContent = S.settings.accountName || 'Main account';
-    $('#acct-bal').textContent = money(M.num(S.settings.startingBalance) + S.trades.reduce((a, t) => a + t.pnl, 0), false);
+    $('#acct-bal').textContent = money(viewBalance(), false);
     $('#acct-chip-name').textContent = S.settings.accountName || 'Main account';
     $$('[data-act="accounts"]').forEach((b) => b.setAttribute('aria-label', `Account: ${S.settings.accountName}. Switch or add accounts`));
     renderSampleNote();
@@ -1071,7 +1271,7 @@
       <div class="dl">
         <div><span>Entry</span><b>${M.num(t.entry).toFixed(2)}</b></div><div><span>Exit</span><b>${M.num(t.exit).toFixed(2)}</b></div><div><span>Stop</span><b>${stop}</b></div>
         <div><span>Size</span><b>${esc(t.units)}${t.multiplier > 1 ? ` × ${esc(t.multiplier)}` : ''}</b></div><div><span>Points</span><b>${pts >= 0 ? '+' : ''}${r2(pts)}</b></div><div><span>Fees</span><b>${money(M.num(t.fees), false)}</b></div>
-        <div><span>Hold</span><b>${Number.isFinite(t.holdMinutes) ? `${t.holdMinutes}m` : '—'}</b></div><div><span>Type</span><b>${esc((t.assetClass || 'STOCK').toLowerCase())}</b></div>
+        <div><span>Hold</span><b>${Number.isFinite(t.holdMinutes) ? `${t.holdMinutes}m` : '—'}</b></div>${Number.isFinite(t.mae) || Number.isFinite(t.mfe) ? `<div><span>Most against</span><b>${Number.isFinite(t.mae) ? `−${esc(t.mae)} pts` : '—'}</b></div><div><span>Most in favour</span><b>${Number.isFinite(t.mfe) ? `+${esc(t.mfe)} pts` : '—'}</b></div>` : ''}<div><span>Type</span><b>${esc((t.assetClass || 'STOCK').toLowerCase())}</b></div>
       </div>
       ${t.notes ? `<div><p class="lbl-s">Notes</p><p class="note">${esc(t.notes)}</p></div>` : ''}
       ${t.screenshot ? `<div><p class="lbl-s">Chart</p><button type="button" class="shot-full" data-act="zoom" aria-label="Enlarge chart screenshot"><img src="${esc(t.screenshot)}" alt="Chart screenshot for this ${esc(t.ticker)} trade"></button></div>` : ''}
@@ -1147,6 +1347,8 @@
               <div class="f"><label for="lf-riskmode">Risk input</label><select id="lf-riskmode" class="field">${Object.entries(RISK_LABEL).map(([k, l]) => `<option value="${k}"${k === form.riskMode ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
               <div class="f"><label for="lf-risk" id="lf-risk-l">${RISK_LABEL[form.riskMode]}</label><input id="lf-risk" class="field num" inputmode="decimal" placeholder="Optional" value="${trade ? v(trade.riskValue) : ''}"></div>
               <div class="f"><label for="lf-fees">Fees</label><input id="lf-fees" class="field num" inputmode="decimal" value="${trade ? v(trade.fees) : esc(S.settings.defaultFees || 0)}"></div>
+              <div class="f"><label for="lf-mae">Most against (pts)</label><input id="lf-mae" class="field num" inputmode="decimal" placeholder="Optional" value="${trade && Number.isFinite(trade.mae) ? esc(trade.mae) : ''}"></div>
+              <div class="f"><label for="lf-mfe">Most in favour (pts)</label><input id="lf-mfe" class="field num" inputmode="decimal" placeholder="Optional" value="${trade && Number.isFinite(trade.mfe) ? esc(trade.mfe) : ''}"></div>
               <div class="f"><label for="lf-hold">Hold (min)</label><input id="lf-hold" class="field num" inputmode="numeric" placeholder="15" value="${trade ? v(trade.holdMinutes) : ''}"></div>
               <div class="f"><label for="lf-setup">Setup</label><input id="lf-setup" class="field" list="lf-setups" placeholder="Choose or type" value="${esc(trade ? trade.setup : setups[0] || '')}"><datalist id="lf-setups">${setups.map((s) => `<option value="${esc(s)}"></option>`).join('')}</datalist></div>
               <div class="f"><label for="lf-date">Date</label><input id="lf-date" class="field num" type="date" value="${esc(date)}"></div>
@@ -1249,6 +1451,8 @@
       else if (/^(stop|sl|stp)$/.test(t) && toks[i + 1]) out.stop = num(toks[++i]);
       else if (/^(fee|fees|comm)$/.test(t) && toks[i + 1]) out.fees = num(toks[++i]);
       else if (/^x\d/.test(t)) out.size = num(t.slice(1));
+      else if (/^mae$/.test(t) && toks[i + 1]) out.mae = num(toks[++i]);
+      else if (/^mfe$/.test(t) && toks[i + 1]) out.mfe = num(toks[++i]);
       else if (Number.isFinite(num(t))) nums.push(num(t));
     }
     if (nums.length > 0) out.entry = nums[0];
@@ -1267,6 +1471,8 @@
     if (q.size !== undefined) { $('#lf-size').value = q.size; form.touched.add('lf-size'); } else if (!form.touched.has('lf-size')) $('#lf-size').value = '';
     if (Number.isFinite(q.stop)) { form.riskMode = 'price'; $('#lf-riskmode').value = 'price'; $('#lf-risk-l').textContent = RISK_LABEL.price; $('#lf-risk').value = q.stop; }
     if (Number.isFinite(q.fees)) $('#lf-fees').value = q.fees;
+    if (Number.isFinite(q.mae)) $('#lf-mae').value = q.mae;
+    if (Number.isFinite(q.mfe)) $('#lf-mfe').value = q.mfe;
     autoAsset(); applyPrefs(); preview(); syncPlan();
     const parts = [q.sym, q.side ? sideLabel(q.side) : 'side?', q.entry ?? 'entry?', q.exit ?? 'exit?', `size ${$('#lf-size').value || '?'}`];
     if (Number.isFinite(q.stop)) parts.push(`stop ${q.stop}`);
@@ -1287,7 +1493,7 @@
   }
 
   const TRACKED = [['ticker', 'Symbol'], ['direction', 'Side'], ['date', 'Date'], ['time', 'Time'], ['entry', 'Entry'], ['exit', 'Exit'], ['units', 'Size'],
-    ['multiplier', '$/point'], ['fees', 'Fees'], ['riskValue', 'Stop/risk'], ['holdMinutes', 'Hold'], ['setup', 'Setup'], ['emotion', 'Mindset'],
+    ['multiplier', '$/point'], ['fees', 'Fees'], ['riskValue', 'Stop/risk'], ['holdMinutes', 'Hold'], ['mae', 'MAE'], ['mfe', 'MFE'], ['setup', 'Setup'], ['emotion', 'Mindset'],
     ['mistakes', 'Mistakes'], ['planStatus', 'Plan'], ['grade', 'Grade'], ['account', 'Account'], ['notes', 'Notes'], ['screenshot', 'Screenshot'], ['pnl', 'P&L']];
   function diffTrade(a, b) {
     const out = [];
@@ -1500,6 +1706,8 @@
       entry: base.entry, exit: base.exit, units: base.units, multiplier: base.multiplier, fees: base.fees, pnl: net,
       riskMode: risk ? form.riskMode : null, riskValue: risk ? rv : null, riskDollars: risk ? risk.dollarRisk : null, rMultiple: r,
       holdMinutes: Number.isFinite(hold) && hold >= 0 ? hold : null,
+      mae: (() => { const v = num($('#lf-mae').value); return Number.isFinite(v) && v >= 0 ? v : null; })(),
+      mfe: (() => { const v = num($('#lf-mfe').value); return Number.isFinite(v) && v >= 0 ? v : null; })(),
       setup, emotion: form.mood, mistakes: [...form.mistakes], notes: $('#lf-notes').value.trim(), screenshot: form.shot,
       planStatus: form.plan || null,
       grade: form.grade || null,
@@ -1634,9 +1842,10 @@
       <div class="rule"></div>
       <div class="f"><span class="lbl">Your data</span>
         <p class="muted small">Everything is stored in this browser only. Export a backup regularly. <span id="st-backup">${backupStatus()}</span></p>
+        <p class="muted small"><b>Phone and computer:</b> export a backup on one (on a phone, Export opens the share sheet: AirDrop, Files, Drive or email it to yourself), then Restore → Merge on the other. Both keep everything.</p>
         <div class="btn-row">
           <button class="btn" type="button" data-act="backup">Export backup</button>
-          <button class="btn" type="button" data-act="restore">Restore backup</button>
+          <button class="btn" type="button" data-act="restore">Restore or merge</button>
           <input type="file" id="backup-input" accept=".json,application/json" hidden>
           <button class="btn" type="button" data-act="demo">Load sample trades</button>
           <button class="btn danger" type="button" data-act="wipe">Delete all trades</button>
@@ -1695,15 +1904,43 @@
     reader.onload = () => {
       let data;
       try { data = Store.parseBackup(reader.result); } catch (e) { toast(`Restore failed: ${e.message}`, 'warn'); return; }
-      confirmInSheet(`Replace ${plural(S._all.length, 'trade')} with ${plural(data.trades.length, 'trade')} from the backup?`, 'Restore', () => {
-        S.settings = { ...Store.DEFAULT_SETTINGS, ...data.settings, accounts: data.settings.accounts || null }; ensureAccounts();
-        S._all = data.trades; stampAccounts(); S.dayNotes = data.dayNotes;
-        S.plans = data.plans; S.reviews = data.reviews; S.prefs = data.prefs;
-        persistTrades(); persistSettings(); Store.saveDayNotes(S.dayNotes); savePlans(); saveReviews(); savePrefs();
-        closeSheet(); render(); toast(`Backup restored · ${plural(data.trades.length, 'trade')}`);
-      });
+      showRestore(data, file.name);
     };
     reader.readAsText(file);
+  }
+
+  /** Restore a backup: merge it in (to sync two devices) or replace everything. */
+  let pendingBackup = null;
+  function showRestore(data, name) {
+    pendingBackup = data;
+    const ids = new Set(S._all.map((t) => String(t.id)));
+    const fresh = data.trades.filter((t) => !ids.has(String(t.id))).length;
+    openSheet('restore', 'Restore a backup', `
+      <p><b>${esc(name || 'Backup')}</b> has ${plural(data.trades.length, 'trade')}${fresh ? `, ${fresh} of them not in this journal` : ', all already in this journal'}.</p>
+      <div class="choice">
+        <button type="button" class="choice-btn" data-act="restore-merge"><b>Merge into this journal</b><span>Adds trades, accounts, payouts, notes and plans you don't have here. When the same trade is in both, the more recently edited copy is kept. Use this to sync your phone and computer.</span></button>
+        <button type="button" class="choice-btn danger" data-act="restore-replace"><b>Replace this journal</b><span>Deletes the ${plural(S._all.length, 'trade')} here and loads the backup exactly as it was.</span></button>
+      </div>`,
+      '<button class="btn" type="button" data-act="close">Cancel</button>');
+  }
+  function applyRestore(mode) {
+    const data = pendingBackup; if (!data) return;
+    if (mode === 'replace') {
+      S.settings = { ...Store.DEFAULT_SETTINGS, ...data.settings, accounts: data.settings.accounts || null }; ensureAccounts();
+      S._all = data.trades; stampAccounts(); S.dayNotes = data.dayNotes;
+      S.plans = data.plans; S.reviews = data.reviews; S.prefs = data.prefs; S.recaps = data.recaps || {};
+    } else {
+      syncAccountBack(); stampAccounts();
+      const m = M.mergeJournal({ trades: S._all, settings: S.settings, dayNotes: S.dayNotes, plans: S.plans, reviews: S.reviews, prefs: S.prefs, recaps: S.recaps }, data);
+      S.settings = { ...S.settings, ...m.settings }; ensureAccounts();
+      S._all = m.trades; stampAccounts(); S.dayNotes = m.dayNotes;
+      S.plans = m.plans; S.reviews = m.reviews; S.prefs = m.prefs; S.recaps = m.recaps;
+      data.merged = m;
+    }
+    persistTrades(); persistSettings(); Store.saveDayNotes(S.dayNotes); savePlans(); saveReviews(); savePrefs(); saveRecaps();
+    pendingBackup = null;
+    closeSheet(); render();
+    toast(mode === 'replace' ? `Backup restored · ${plural(data.trades.length, 'trade')}` : `Merged · ${plural(data.merged.added, 'new trade')}${data.merged.updated ? `, ${data.merged.updated} updated` : ''}`);
   }
 
   // ---------------------------------------------------------------- accounts sheet
@@ -1730,6 +1967,8 @@
         <p class="err" id="ac-err" role="alert" hidden></p>
         <div><button class="btn" type="button" data-act="add-acct">Add account</button></div>
       </form>
+      <div class="rule"></div>
+      <div class="f"><span class="lbl">Payouts and fees</span><p class="muted small">Record withdrawals from funded accounts and the evaluation, reset and activation fees you pay. Payouts lower the account balance; fees are tracked separately.</p><div><button class="btn" type="button" data-act="cash">Payouts and fees${viewCash().length ? ` (${viewCash().length})` : ''}</button></div></div>
       ${cur && multiAcct() ? `<div class="rule"></div><div class="f"><span class="lbl">Remove ${esc(cur.name)}</span><p class="muted small">Deletes the account and its ${plural(acctTrades(cur.id).length, 'trade')}. Export a backup first if you might want them back.</p><div><button class="btn danger" type="button" data-act="del-acct">Delete ${esc(cur.name)}</button></div></div>` : ''}`,
       `<button class="btn" type="button" data-act="close">Done</button><span class="spacer"></span><button class="btn" type="button" data-act="settings">Account settings</button>`);
     $('#acct-form').addEventListener('submit', (e) => { e.preventDefault(); actions['add-acct'](); });
@@ -1764,6 +2003,55 @@
       persistTrades(); Store.saveSettings(S.settings);
       closeSheet(); render(); toast(`Deleted ${a.name}`);
     });
+  }
+
+  // ---------------------------------------------------------------- payouts and fees sheet
+  const CASH_TYPES = { payout: 'Payout', fee: 'Fee', deposit: 'Deposit' };
+  function showCash() {
+    const list = viewCash().sort((a, b) => (a.date < b.date ? 1 : -1));
+    const c = cashTotals(list);
+    const rows = list.map((x) => `<div class="cash-row"><span class="num">${esc(fmtDay(x.date, { month: 'short', day: 'numeric', year: 'numeric' }))}</span>
+      <span class="cash-t"><b>${CASH_TYPES[x.type] || 'Entry'}</b><small>${esc([allMode() ? acctName(x.acct) : '', x.note].filter(Boolean).join(' · '))}</small></span>
+      <b class="num ${x.type === 'payout' ? 'gain' : x.type === 'fee' ? 'loss' : ''}">${x.type === 'fee' ? '−' : x.type === 'payout' ? '+' : ''}${money(M.num(x.amount), false)}</b>
+      <button type="button" class="tool" data-act="cash-del" data-acct="${esc(x.acct)}" data-id="${esc(x.id)}" aria-label="Delete this ${esc((CASH_TYPES[x.type] || 'entry').toLowerCase())}"><svg class="icon"><use href="#i-close"/></svg></button></div>`).join('');
+    openSheet('cash', `Payouts and fees${allMode() ? '' : ` · ${S.settings.accountName}`}`, `
+      <div class="kpis pb-kpis cash-kpis">${[
+        ['Paid out', `<span class="${c.payouts ? 'gain' : ''}">${money(c.payouts, false)}</span>`, plural(list.filter((x) => x.type === 'payout').length, 'payout')],
+        ['Fees', money(c.fees, false), plural(list.filter((x) => x.type === 'fee').length, 'fee')],
+        ['Net', `<span class="${cls(c.net)}">${money(c.net)}</span>`, c.fees ? `${(c.payouts / c.fees).toFixed(1)}× your fees` : 'payouts minus fees'],
+      ].map(([l, v, e]) => `<div class="stat"><span>${l}</span><b>${v}</b><em>${e}</em></div>`).join('')}</div>
+      <form id="cash-form" class="stack" novalidate>
+        <span class="lbl">Add an entry</span>
+        <div class="f-grid">
+          ${allMode() ? `<div class="f"><label for="cs-acct">Account</label><select id="cs-acct" class="field">${accounts().map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}</select></div>` : ''}
+          <div class="f"><label for="cs-type">Type</label><select id="cs-type" class="field"><option value="payout">Payout (withdrawal)</option><option value="fee">Fee (evaluation, reset, activation, data)</option><option value="deposit">Deposit</option></select></div>
+          <div class="f"><label for="cs-amt">Amount</label><input id="cs-amt" class="field num" inputmode="decimal" placeholder="1500"></div>
+          <div class="f"><label for="cs-date">Date</label><input id="cs-date" class="field num" type="date" value="${todayStr()}"></div>
+          <div class="f"><label for="cs-note">Note</label><input id="cs-note" class="field" maxlength="60" placeholder="e.g. First payout"></div>
+        </div>
+        <p class="err" id="cs-err" role="alert" hidden></p>
+        <div><button class="btn primary" type="button" data-act="cash-add">Add entry</button></div>
+      </form>
+      ${list.length ? `<div class="cash-list">${rows}</div>` : '<p class="muted small">No payouts or fees yet.</p>'}`,
+      '<button class="btn" type="button" data-act="close">Done</button>');
+    $('#cash-form').addEventListener('submit', (e) => { e.preventDefault(); addCash(); });
+  }
+  function addCash() {
+    const amt = num($('#cs-amt').value);
+    const err = $('#cs-err');
+    if (!(amt > 0)) { err.textContent = 'Enter an amount above 0.'; err.hidden = false; $('#cs-amt').focus(); return; }
+    const a = allMode() ? acctById($('#cs-acct').value) : activeAcct();
+    if (!a) return;
+    a.cash = [...cashOf(a), { id: `c-${Date.now().toString(36)}`, date: $('#cs-date').value || todayStr(), type: $('#cs-type').value, amount: r2(amt), note: $('#cs-note').value.trim() }];
+    persistSettings(); render(); showCash();
+    toast(`Added ${CASH_TYPES[a.cash[a.cash.length - 1].type].toLowerCase()} of ${money(amt, false)}`);
+  }
+  function deleteCash(acctId, id) {
+    const a = acctById(acctId); if (!a) return;
+    const before = cashOf(a);
+    a.cash = before.filter((c) => c.id !== id);
+    persistSettings(); render(); showCash();
+    toast('Entry deleted', null, { label: 'Undo', run: () => { a.cash = before; persistSettings(); render(); if (S.sheet === 'cash') showCash(); } });
   }
 
   // ---------------------------------------------------------------- CSV
@@ -1950,6 +2238,18 @@
     zoom: (el) => el.classList.toggle('zoomed'),
     'remove-shot': () => { form.shot = null; $('#lf-thumb').hidden = true; $('#lf-shot').value = ''; $('#lf-shot-name').textContent = 'Drop, paste or choose an image'; },
     goals: () => showGoals(),
+    cash: () => showCash(),
+    'cash-add': () => addCash(),
+    'cash-del': (el) => deleteCash(el.dataset.acct, el.dataset.id),
+    'recap-open': () => { S.recapOpen = true; renderToday(); const r = $('#recap'); if (r) { r.scrollIntoView({ block: 'center', behavior: 'smooth' }); setTimeout(() => { const t = $('#rc-text'); if (t) t.focus({ preventScroll: true }); }, 300); } },
+    'recap-save': () => saveRecap(),
+    'recap-edit': () => { const prev = S.recaps[todayStr()]; const el = $('#recap'); const saved = el.querySelector('.recap-saved'); if (!prev || !saved) return;
+      saved.outerHTML = `<form class="recap-form" id="recap-form" novalidate><label for="rc-text">${esc(prev.q || 'Your note')}</label><textarea id="rc-text" class="field" rows="2">${esc(prev.text)}</textarea><div><button class="btn primary" type="button" data-act="recap-save">Save wrap-up</button></div></form>`;
+      $('#recap-form').dataset.q = prev.q || 'Your note'; $('#recap-form').addEventListener('submit', (e) => { e.preventDefault(); saveRecap(); }); $('#rc-text').focus(); },
+    'restore-merge': () => applyRestore('merge'),
+    'restore-replace': () => confirmInSheet(`Delete the ${plural(S._all.length, 'trade')} here and load the backup?`, 'Replace', () => applyRestore('replace')),
+    report: () => showReport(),
+    'report-print': () => printReport(),
     'save-goals': () => saveGoals(),
     playbook: (el) => showPlaybook(el.dataset.setup),
     'save-playbook': () => savePlaybook(),
@@ -1996,8 +2296,8 @@
       toast(`Exported ${plural(list.length, 'trade')}`);
     },
     'clear-filters': () => {
-      S.filters = { res: 'all', q: '', setup: '', side: '', from: '', to: '' };
-      $('#q').value = ''; $('#f-side').value = ''; $('#f-from').value = ''; $('#f-to').value = '';
+      S.filters = { res: 'all', q: '', setup: '', side: '', from: '', to: '', grade: '', acct: '' };
+      $('#q').value = ''; $('#f-side').value = ''; $('#f-from').value = ''; $('#f-to').value = ''; $('#f-grade').value = ''; $('#f-acct').value = '';
       $$('[data-res]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.res === 'all'));
       S.dayLimit = 20; renderJournal();
     },
@@ -2019,11 +2319,21 @@
     },
     'add-setup': () => addTag('strategies', '#st-new-setup'),
     'add-mistake': () => addTag('mistakeTags', '#st-new-mistake'),
-    backup: () => {
-      download(`zenith-backup-${todayStr()}.json`, backupText(), 'application/json');
-      S.settings.backup = { at: todayStr(), count: realTrades().length }; persistSettings();
-      const st = $('#st-backup'); if (st) st.textContent = backupStatus();
-      toast('Backup downloaded');
+    backup: async () => {
+      const name = `zenith-backup-${todayStr()}.json`, text = backupText();
+      const done = (how) => {
+        S.settings.backup = { at: todayStr(), count: realTrades().length }; persistSettings();
+        const st = $('#st-backup'); if (st) st.textContent = backupStatus();
+        toast(how);
+      };
+      // Phones: hand the file to the share sheet (AirDrop, Files, Drive, email) so it can reach another device.
+      let file = null;
+      try { file = new File([text], name, { type: 'application/json' }); } catch (e) { /* old browser */ }
+      if (file && matchMedia('(pointer: coarse)').matches && navigator.canShare && navigator.canShare({ files: [file] })) {
+        try { await navigator.share({ files: [file], title: 'Zenith backup' }); done('Backup shared'); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+      }
+      download(name, text, 'application/json');
+      done('Backup downloaded');
     },
     restore: () => $('#backup-input').click(),
     demo: () => confirmInSheet('Add sample trades from the last 6 weeks?', 'Add samples', () => {
@@ -2031,11 +2341,11 @@
       S.trades = [...demo, ...S.trades]; persistTrades(); closeSheet(); render(); toast(`Added ${plural(demo.length, 'sample trade')}`);
     }),
     wipe: () => confirmInSheet(`Permanently delete all ${plural(S._all.length, 'trade')}${multiAcct() ? ' in every account' : ''}, journal entries, plans and reviews?`, 'Delete everything', () => {
-      S._all = []; S.dayNotes = {}; S.plans = {}; S.reviews = {};
-      persistTrades(); Store.saveDayNotes(S.dayNotes); savePlans(); saveReviews(); closeSheet(); render(); toast('Journal cleared');
+      S._all = []; S.dayNotes = {}; S.plans = {}; S.reviews = {}; S.recaps = {};
+      persistTrades(); Store.saveDayNotes(S.dayNotes); savePlans(); saveReviews(); saveRecaps(); closeSheet(); render(); toast('Journal cleared');
     }),
   };
-  const backupText = () => Store.backup(S._all, S.settings, S.dayNotes, { plans: S.plans, reviews: S.reviews, prefs: S.prefs });
+  const backupText = () => { syncAccountBack(); return Store.backup(S._all, S.settings, S.dayNotes, { plans: S.plans, reviews: S.reviews, prefs: S.prefs, recaps: S.recaps }); };
 
   const pressHandlers = [
     ['[data-range]', (b) => { S.range = +b.dataset.range; $$('[data-range]').forEach((x) => x.setAttribute('aria-pressed', x === b)); equitySVG(since(S.range)); }],
@@ -2244,6 +2554,8 @@
   $('#f-side').addEventListener('change', (e) => { S.filters.side = e.target.value; renderJournal(); });
   $('#f-from').addEventListener('change', (e) => { S.filters.from = e.target.value; renderJournal(); });
   $('#f-to').addEventListener('change', (e) => { S.filters.to = e.target.value; renderJournal(); });
+  $('#f-grade').addEventListener('change', (e) => { S.filters.grade = e.target.value; S.dayLimit = 20; renderJournal(); });
+  $('#f-acct').addEventListener('change', (e) => { S.filters.acct = e.target.value; S.dayLimit = 20; renderJournal(); });
   document.addEventListener('change', (e) => {
     const box = e.target.closest && e.target.closest('[data-rule]');
     if (!box) return;
@@ -2257,6 +2569,7 @@
   let bgResize; window.addEventListener('resize', () => { clearTimeout(bgResize); bgResize = setTimeout(() => { applyBackground(); pillPlaced = false; placeNavPill(); }, 200); });
   window.addEventListener('storage', (e) => {
     if (e.key === Store.KEYS.trades) { S._all = Store.loadTrades() || []; stampAccounts(); render(); }
+    if (e.key === Store.KEYS.recaps) { S.recaps = Store.load('recaps', {}); render(); }
     if (e.key === Store.KEYS.settings) { S.settings = Store.loadSettings(); ensureAccounts(); render(); }
   });
 
