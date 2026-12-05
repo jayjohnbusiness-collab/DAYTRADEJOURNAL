@@ -982,6 +982,10 @@
     ctx.strokeStyle = color; ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     ctx.beginPath(); ctx.moveTo(4, 16); ctx.lineTo(9, 11); ctx.lineTo(13, 14); ctx.lineTo(20, 6); ctx.stroke(); ctx.restore();
   }
+  // The app icon (a copy of assets/img/favicon.svg) for the card's avatar. Inlined as a data URL so the
+  // canvas stays exportable when the app is opened from a file.
+  const ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><radialGradient id="z-bg" cx="30.5" cy="30" r="47" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#e0fe51"/><stop offset=".38" stop-color="#d9fd52"/><stop offset=".78" stop-color="#c8fd52"/><stop offset="1" stop-color="#b7fc53"/></radialGradient><radialGradient id="z-tr" cx="64" cy="0" r="30" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#a5fd5b"/><stop offset="1" stop-color="#a5fd5b" stop-opacity="0"/></radialGradient><radialGradient id="z-tl" cx="0" cy="0" r="24" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#adfd50"/><stop offset="1" stop-color="#adfd50" stop-opacity="0"/></radialGradient><filter id="z-soft" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation=".7"/></filter></defs><rect width="64" height="64" rx="15" fill="url(#z-bg)"/><rect width="64" height="64" rx="15" fill="url(#z-tr)"/><rect width="64" height="64" rx="15" fill="url(#z-tl)"/><g fill="none" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"><path d="M14 44l11-12 8 7 17-19" stroke="#fbffe0" stroke-opacity=".95" transform="translate(0 1.5)"/><path d="M14 44l11-12 8 7 17-19" stroke="#2f4f05" stroke-opacity=".55" transform="translate(0 -1.1)" filter="url(#z-soft)"/><path d="M14 44l11-12 8 7 17-19" stroke="#a8de34"/><path d="M14 44l11-12 8 7 17-19" stroke="#58800f" stroke-opacity=".35" stroke-width="3.2" transform="translate(0 -1)" filter="url(#z-soft)"/></g></svg>`;
+  const ICON_URL = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(ICON_SVG)}`;
   function loadImg(src) { return new Promise((res) => { if (!src) return res(null); const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = src; }); }
 
   async function drawShareCard(canvas, kind, o) {
@@ -992,6 +996,7 @@
     const ctx = canvas.getContext('2d');
     const d = shareData(kind, o);
     const img = d && o.curve && d.shot && o.shot ? await loadImg(d.shot) : null;
+    const icon = d ? await loadImg(ICON_URL) : null;
     // background
     const g = ctx.createLinearGradient(W * 0.4, 0, W * 0.6, H);
     L.bg.forEach((c, i) => g.addColorStop(i / (L.bg.length - 1), c));
@@ -1004,8 +1009,15 @@
     const blocks = [];
     // header: avatar, name, handle and date
     blocks.push({ h: 96, gap: 0, draw: (x, y) => {
-      ctx.fillStyle = L.av; ctx.beginPath(); ctx.arc(x + 48, y + 48, 48, 0, Math.PI * 2); ctx.fill();
-      drawMark(ctx, x + 22, y + 22, 52, L.avInk);
+      if (icon) {
+        // the home-screen icon, with the same corner shape
+        ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.18)'; ctx.shadowBlur = 14; ctx.shadowOffsetY = 4;
+        rrect(ctx, x, y, 96, 96, 23); ctx.fillStyle = '#c8fd52'; ctx.fill(); ctx.restore();
+        ctx.save(); rrect(ctx, x, y, 96, 96, 23); ctx.clip(); ctx.drawImage(icon, x, y, 96, 96); ctx.restore();
+      } else {
+        ctx.fillStyle = L.av; ctx.beginPath(); ctx.arc(x + 48, y + 48, 48, 0, Math.PI * 2); ctx.fill();
+        drawMark(ctx, x + 22, y + 22, 52, L.avInk);
+      }
       ctx.fillStyle = L.ink; ctx.font = `600 41px ${FONT_UI}`; ctx.textBaseline = 'alphabetic';
       ctx.fillText('Zenith', x + 124, y + 42);
       ctx.globalAlpha = 0.58; ctx.font = `400 34px ${FONT_UI}`;
