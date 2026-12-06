@@ -962,6 +962,36 @@
         rUsed: canR(r), name: 'all-time',
       };
     }
+    if (kind === 'week') {
+      // Monday to Sunday: the week of the day being shared, else this week, else the last week with trades
+      const ws = weekStart(pdate(share.date || (weekTrades().length ? todayStr() : lastTradeDay() || todayStr())));
+      const end = pdate(ws); end.setDate(end.getDate() + 6); const we = ds(end);
+      const list = sorted(S.trades.filter((t) => t.date >= ws && t.date <= we));
+      const s = summary(list);
+      const r = sumR(list);
+      const pts = [0]; let c = 0; list.forEach((t) => { c += t.pnl; pts.push(r2(c)); });
+      const days = Object.entries(M.dailyPnl(list)).map(([date, v]) => ({ date, net: v.net }));
+      const best = days.length ? days.reduce((a, x) => (x.net > a.net ? x : a)) : null;
+      const green = days.filter((x) => x.net > 0).length;
+      const gr = { A: 0, B: 0, C: 0 }; list.forEach((t) => { const g = gradeOf(t); if (g) gr[g.grade]++; });
+      const top = GRADES.slice().sort((a, b) => gr[b] - gr[a])[0];
+      const limit = M.num(S.settings.dailyLossLimit);
+      const hits = limit > 0 ? days.filter((x) => x.net <= -limit).length : 0;
+      const chips = [];
+      if (gr[top]) chips.push({ text: gr[top] === list.length ? `All ${top} trades` : `Mostly ${top} trades`, tone: top === 'A' ? 'gain' : '' });
+      if (limit > 0 && list.length) chips.push(hits ? { text: `Loss limit hit ${hits}×`, tone: 'loss' } : { text: 'Under loss limit all week' });
+      if (S.reviews[ws]) chips.push({ text: 'Week reviewed' });
+      const md = (x) => fmtDay(x, { month: 'short', day: 'numeric' });
+      return {
+        when: `${md(ws)} – ${md(we)}`, acct,
+        label: ws === weekStart() ? 'P&L this week' : `P&L · Week of ${md(ws)}`,
+        big: amount(s.net, r), tone: s.net,
+        sub: list.length ? `${plural(s.count, 'trade')} over ${plural(days.length, 'day')}${o.amt === 'usd' && r !== null ? ` · ${fmtR(r)}` : ''}` : 'No trades this week',
+        curve: list.length > 1 ? pts : null,
+        stats: [['Win rate', list.length ? `${s.winRate.toFixed(0)}%` : '—'], ['Best day', best && best.net > 0 ? `${small(best.net, null)} ${fmtDay(best.date, { weekday: 'short' })}` : '—'], ['Green days', days.length ? `${green} of ${days.length}` : '—']],
+        chips, rUsed: canR(r), name: `week-${ws}`,
+      };
+    }
     const d = share.date || (todayTrades().length ? todayStr() : lastTradeDay() || todayStr());
     const list = sorted(S.trades.filter((t) => t.date === d));
     const s = summary(list);
@@ -1179,7 +1209,7 @@
       <div class="share-wrap">
         <div class="share-prev"><canvas id="share-canvas" role="img" aria-label="Share card preview"></canvas></div>
         <div class="stack share-ctl">
-          ${seg('kind', 'Card', [['day', (share.date || (todayTrades().length ? todayStr() : lastTradeDay() || todayStr())) === todayStr() ? 'Today' : 'Day'], ['all', 'All time'], ['trade', 'Trade']])}
+          ${seg('kind', 'Card', [['day', (share.date || (todayTrades().length ? todayStr() : lastTradeDay() || todayStr())) === todayStr() ? 'Today' : 'Day'], ['week', 'Week'], ['all', 'All time'], ['trade', 'Trade']])}
           ${seg('amt', 'Amounts', [['usd', 'Dollars'], ['pct', 'Percent'], ['r', 'R']])}
           ${seg('look', 'Look', [['sky', 'Light'], ['night', 'Dark']])}
           <div class="f"><span class="lbl" id="sh-bg-l">Background</span><div class="sh-bgs" role="group" aria-labelledby="sh-bg-l">${Object.entries(SHARE_BGS).map(([k, b]) => `<button type="button" class="sh-bg" data-share-bg="${k}" aria-pressed="${o.bg === k}" aria-label="${b.name}" title="${b.name}" style="background:${b.css}"></button>`).join('')}</div></div>
